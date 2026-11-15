@@ -628,6 +628,14 @@ io.on("connection", (socket) => {
       lat: data.lat,
       lon: data.lon,
     });
+
+    io.to("admins").emit("volunteer-accepted", {
+      emergencyId: emergency._id.toString(),
+      volunteerName: socket.user.name,
+      volunteerSocketId: socket.id,
+      lat: data.lat,
+      lon: data.lon,
+    });
   });
 
   socket.on("victim-location-update", async (data) => {

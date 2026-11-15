@@ -1,7 +1,9 @@
 // js/admin.js
 console.log("admin.js loaded");
 
-const socket = io();
+const socket = io({
+  auth: { token: localStorage.getItem("sc_token") || "" }
+});
 
 let adminMap;
 let totalAlertsCount = 0;
@@ -52,10 +54,15 @@ function addAlertToUI(data) {
   const empty = list.querySelector(".empty-msg");
   if (empty) empty.remove();
 
-  const id = "alert-" + Date.now();
+  const id = data.emergencyId ? "emr-" + data.emergencyId : "alert-" + Date.now();
+  if (document.getElementById(id)) {
+    return; // Already displayed, avoid duplicates
+  }
+
   const div = document.createElement("div");
   div.className = "alert-row";
   div.id = id;
+  div.dataset.emergencyId = data.emergencyId || "";
 
   div.innerHTML = `
     <div class="alert-row-header">
@@ -63,7 +70,7 @@ function addAlertToUI(data) {
       <span class="alert-row-time">${new Date(data.time).toLocaleTimeString()}</span>
     </div>
     <p>📍 Lat: ${data.lat.toFixed(4)}, Lon: ${data.lon.toFixed(4)}</p>
-    <p>👥 Notified: ${data.notified} volunteer(s)</p>
+    <p>👥 Notified: <span class="notified-count">${data.notified || 0}</span> volunteer(s)</p>
     <button class="resolve-btn" data-id="${id}">✅ Mark Resolved</button>
   `;
 
@@ -91,10 +98,15 @@ function resolveAlert(id) {
   const card = document.getElementById(id);
   if (!card) return;
 
+  if (card.dataset.resolved === "true") return;
+  card.dataset.resolved = "true";
+
   card.style.borderColor = "rgba(34, 197, 94, 0.4)";
   card.style.background = "rgba(34, 197, 94, 0.06)";
-  card.querySelector(".alert-row-title").textContent = "✅ Resolved";
-  card.querySelector(".resolve-btn").remove();
+  const title = card.querySelector(".alert-row-title");
+  if (title) title.textContent = "✅ Resolved";
+  const btn = card.querySelector(".resolve-btn");
+  if (btn) btn.remove();
 
   resolvedCount++;
   activeAlertsCount = Math.max(0, activeAlertsCount - 1);
@@ -104,6 +116,22 @@ function resolveAlert(id) {
   if (alertMarkers[id] && adminMap) {
     adminMap.removeLayer(alertMarkers[id]);
     delete alertMarkers[id];
+  }
+
+  // Persist to MongoDB backend single source of truth
+  const emergencyId = card.dataset.emergencyId || (id.startsWith("emr-") ? id.slice(4) : null);
+  if (emergencyId) {
+    const token = localStorage.getItem("sc_token");
+    fetch(`/api/system/emergency/${emergencyId}/resolve`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
+      body: JSON.stringify({ status: "COMPLETED" })
+    }).catch((err) => {
+      console.warn("Backend emergency resolve call failed:", err);
+    });
   }
 }
 
@@ -175,8 +203,8 @@ socket.on("connect", () => {
   socket.emit("admin-online");
 });
 
-socket.on("connect_error", () => {
-  console.warn("⚠️ Server offline");
+socket.on("connect_error", (err) => {
+  console.warn("⚠️ Server connection error:", err.message);
 });
 
 // new SOS alert
@@ -187,38 +215,63 @@ socket.on("admin-new-alert", (data) => {
   addAlertToUI(data);
 });
 
+// Volunteer responded
+socket.on("volunteer-accepted", (data) => {
+  if (!data.emergencyId) return;
+  const cardId = "emr-" + data.emergencyId;
+  const card = document.getElementById(cardId);
+  if (!card) return;
+  let volInfo = card.querySelector(".vol-resp-info");
+  if (!volInfo) {
+    volInfo = document.createElement("p");
+    volInfo.className = "vol-resp-info";
+    volInfo.style.color = "#4ade80";
+    volInfo.style.margin = "4px 0";
+    const btn = card.querySelector(".resolve-btn");
+    if (btn) card.insertBefore(volInfo, btn);
+    else card.appendChild(volInfo);
+  }
+  volInfo.textContent = `🙋 ${data.volunteerName} is responding`;
+});
 
-
-
-
-// Emergency ended
+// Emergency ended — ONLY resolve the matching emergency
 socket.on("admin-emergency-ended", (data) => {
   console.log("✅ Emergency ended:", data);
 
-  // update stats
-  resolvedCount++;
-  activeAlertsCount = Math.max(0, activeAlertsCount - 1);
-  updateStats();
+  const emergencyId = data.emergencyId;
+  const targetId = emergencyId ? "emr-" + emergencyId : null;
 
-  // clear alert markers from map
-  Object.keys(alertMarkers).forEach(id => {
-    if (adminMap) adminMap.removeLayer(alertMarkers[id]);
-    delete alertMarkers[id];
-  });
+  if (targetId && document.getElementById(targetId)) {
+    const card = document.getElementById(targetId);
+    if (card.dataset.resolved !== "true") {
+      card.dataset.resolved = "true";
+      card.style.borderColor = "rgba(34, 197, 94, 0.4)";
+      card.style.background = "rgba(34, 197, 94, 0.06)";
+      const title = card.querySelector(".alert-row-title");
+      if (title) title.textContent = "✅ Resolved";
+      const btn = card.querySelector(".resolve-btn");
+      if (btn) btn.remove();
 
-  // update alerts list
+      resolvedCount++;
+      activeAlertsCount = Math.max(0, activeAlertsCount - 1);
+      updateStats();
+
+      if (alertMarkers[targetId] && adminMap) {
+        adminMap.removeLayer(alertMarkers[targetId]);
+        delete alertMarkers[targetId];
+      }
+    }
+  } else {
+    // If no specific card matches (or no emergencyId sent), only resolve if exactly 1 active alert exists
+    const list = document.getElementById("alertsList");
+    const activeAlerts = list.querySelectorAll(".alert-row:not([data-resolved='true'])");
+    if (activeAlerts.length === 1) {
+      resolveAlert(activeAlerts[0].id);
+    }
+  }
+
+  // add to activity log
   const list = document.getElementById("alertsList");
-  const activeAlerts = list.querySelectorAll(".alert-row:not(.resolved-item)");
-  activeAlerts.forEach(alert => {
-    alert.style.borderColor = "rgba(34, 197, 94, 0.4)";
-    alert.style.background = "rgba(34, 197, 94, 0.06)";
-    const title = alert.querySelector(".alert-row-title");
-    if (title) title.textContent = "✅ Resolved";
-    const btn = alert.querySelector(".resolve-btn");
-    if (btn) btn.remove();
-  });
-
-  // add to activity
   const endMsg = document.createElement("div");
   endMsg.className = "alert-row";
   endMsg.style.borderColor = "rgba(34, 197, 94, 0.4)";
@@ -228,13 +281,10 @@ socket.on("admin-emergency-ended", (data) => {
       <span class="alert-row-title" style="color:#22c55e;">✅ Emergency Ended</span>
       <span class="alert-row-time">${new Date(data.time).toLocaleTimeString()}</span>
     </div>
-    <p style="color:#22c55e;">User manually ended the emergency</p>
+    <p style="color:#22c55e;">Emergency ${emergencyId ? '#' + emergencyId.slice(-6) : ''} resolved</p>
   `;
   list.prepend(endMsg);
 });
-
-
-
 
 // volunteer came online
 socket.on("admin-volunteer-online", (data) => {

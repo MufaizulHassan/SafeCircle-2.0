@@ -1,7 +1,7 @@
 // js/dashboard.js
 console.log("dashboard.js loaded");
 
-const socket = io();
+const socket = io({ auth: { token: localStorage.getItem("sc_token") || "" } });
 
 let dashMap;
 let volunteerMarker;
@@ -10,6 +10,44 @@ let isOnline = false;
 let volName = "";
 let volLat = null;
 let volLon = null;
+let locationInterval = null;
+let activeEmergencyId = null;
+let victimMapMarker = null;
+
+// ===== LIVE LOCATION UPDATES =====
+function startVolunteerLocationUpdates(emergencyId) {
+  if (locationInterval) clearInterval(locationInterval);
+  activeEmergencyId = emergencyId;
+  locationInterval = setInterval(() => {
+    if (!activeEmergencyId) {
+      clearInterval(locationInterval);
+      locationInterval = null;
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        volLat = pos.coords.latitude;
+        volLon = pos.coords.longitude;
+        if (volunteerMarker) volunteerMarker.setLatLng([volLat, volLon]);
+        socket.emit("volunteer-location-update", {
+          emergencyId: activeEmergencyId,
+          lat: volLat,
+          lon: volLon
+        });
+      },
+      () => {},
+      { enableHighAccuracy: true, timeout: 5000, maximumAge: 10000 }
+    );
+  }, 10000);
+}
+
+function stopVolunteerLocationUpdates() {
+  if (locationInterval) {
+    clearInterval(locationInterval);
+    locationInterval = null;
+  }
+  activeEmergencyId = null;
+}
 
 // ===== MAP ICONS =====
 const alertIcon = L.icon({
@@ -89,7 +127,9 @@ function showAlertCard(data) {
 
   const card = document.createElement("div");
   card.className = "alert-card";
-  card.id = "alert-" + Date.now();
+  const cardId = "alert-" + Date.now();
+  card.id = cardId;
+  card.dataset.emergencyId = data.emergencyId || "";
 
   card.innerHTML = `
     <h3>🚨 Emergency Alert Nearby</h3>
@@ -97,10 +137,10 @@ function showAlertCard(data) {
     <p>🕐 Time: ${new Date(data.time).toLocaleTimeString()}</p>
     <p>📌 Coordinates: ${data.lat.toFixed(4)}, ${data.lon.toFixed(4)}</p>
     <br/>
-    <button class="respond-btn" id="respondBtn-${card.id}">
+    <button class="respond-btn" id="respondBtn-${cardId}">
       ✅ I am Responding
     </button>
-    <button class="dismiss-btn" id="dismissBtn-${card.id}">
+    <button class="dismiss-btn" id="dismissBtn-${cardId}">
       ✖ Dismiss
     </button>
   `;
@@ -108,20 +148,28 @@ function showAlertCard(data) {
   feed.prepend(card);
 
   // respond button
-  card.querySelector(`#respondBtn-${card.id}`).addEventListener("click", () => {
+  const emergencyId = data.emergencyId || null;
+  card.querySelector(`#respondBtn-${cardId}`).addEventListener("click", () => {
     socket.emit("volunteer-responding", {
+      emergencyId: emergencyId,
+      victimSocketId: data.victimSocketId,
       volunteerName: volName,
       lat: volLat,
       lon: volLon
     });
     addLog(`✅ You responded to the alert`, "success");
-    card.querySelector(`#respondBtn-${card.id}`).disabled = true;
-    card.querySelector(`#respondBtn-${card.id}`).textContent = "✅ Responding";
+    const rBtn = card.querySelector(`#respondBtn-${cardId}`);
+    rBtn.disabled = true;
+    rBtn.textContent = "✅ Responding";
     card.style.borderColor = "rgba(34, 197, 94, 0.5)";
+
+    if (emergencyId) {
+      startVolunteerLocationUpdates(emergencyId);
+    }
   });
 
   // dismiss button
-  card.querySelector(`#dismissBtn-${card.id}`).addEventListener("click", () => {
+  card.querySelector(`#dismissBtn-${cardId}`).addEventListener("click", () => {
     card.remove();
     addLog("✖ Alert dismissed", "warning");
     if (feed.children.length === 0) {
@@ -177,9 +225,28 @@ socket.on("incoming-alert", (data) => {
 });
 
 
+// VICTIM LIVE LOCATION RELAY
+socket.on("victim-location-update", (data) => {
+  if (!dashMap) return;
+  if (!victimMapMarker) {
+    victimMapMarker = L.marker([data.lat, data.lon], { icon: alertIcon })
+      .addTo(dashMap)
+      .bindPopup("🚨 Victim Location");
+  } else {
+    victimMapMarker.setLatLng([data.lat, data.lon]);
+  }
+  dashMap.setView([data.lat, data.lon], 14);
+});
+
 // Emergency ended by user
 socket.on("emergency-stopped", (data) => {
   console.log("✅ Emergency stopped:", data);
+  stopVolunteerLocationUpdates();
+
+  if (victimMapMarker && dashMap) {
+    dashMap.removeLayer(victimMapMarker);
+    victimMapMarker = null;
+  }
 
   // clear all alert cards
   const feed = document.getElementById("alertFeed");
@@ -274,6 +341,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   goOfflineBtn.addEventListener("click", () => {
+    stopVolunteerLocationUpdates();
     isOnline = false;
     setbadge(false);
     goOnlineBtn.style.display = "block";

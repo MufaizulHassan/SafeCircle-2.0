@@ -114,6 +114,41 @@ let userLon = null;
 let emergencyActive = false;
 let animationTimers = [];
 let realResponders = [];
+let currentEmergencyId = null;
+let locationInterval = null;
+let volunteerMapMarker = null;
+
+// ===== LIVE VICTIM LOCATION SHARING =====
+function startVictimLocationUpdates() {
+  if (locationInterval) clearInterval(locationInterval);
+  locationInterval = setInterval(() => {
+    if (!currentEmergencyId || !emergencyActive) {
+      clearInterval(locationInterval);
+      locationInterval = null;
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        userLat = pos.coords.latitude;
+        userLon = pos.coords.longitude;
+        socket.emit("victim-location-update", {
+          emergencyId: currentEmergencyId,
+          lat: userLat,
+          lon: userLon
+        });
+      },
+      () => {},
+      { enableHighAccuracy: true, timeout: 5000, maximumAge: 10000 }
+    );
+  }, 10000);
+}
+
+function stopVictimLocationUpdates() {
+  if (locationInterval) {
+    clearInterval(locationInterval);
+    locationInterval = null;
+  }
+}
 
 // ===== RECORDING GLOBALS =====
 let mediaRecorder;
@@ -145,18 +180,61 @@ const volunteerIcon = L.icon({
 });
 
 // ===== SOCKET CONNECTION =====
-const socket = io();
+const socket = io({
+  auth: { token: localStorage.getItem("sc_token") || "" }
+});
 
 socket.on("connect", () => {
   console.log("🔗 Connected to SafeCircle server:", socket.id);
 });
 
-socket.on("connect_error", () => {
-  console.warn("⚠️ Socket server offline — running in demo mode");
+socket.on("connect_error", (err) => {
+  console.warn("⚠️ Socket connection error:", err.message);
 });
 
 socket.on("alert-confirmed", (data) => {
+  currentEmergencyId = data.emergencyId || null;
   addSystemEvent(`✅ Alert sent to ${data.notified} volunteer(s) nearby`);
+  if (currentEmergencyId) {
+    startVictimLocationUpdates();
+  }
+});
+
+socket.on("existing-emergency-restored", (data) => {
+  currentEmergencyId = data.emergencyId || null;
+  emergencyActive = true;
+  const fsBox = document.getElementById("forceStopBox");
+  if (fsBox) fsBox.style.display = "block";
+  addSystemEvent("⚠️ Active emergency restored — session synced");
+  if (currentEmergencyId) {
+    startVictimLocationUpdates();
+  }
+});
+
+socket.on("volunteer-location-update", (data) => {
+  if (!map) return;
+  if (!volunteerMapMarker) {
+    volunteerMapMarker = L.marker([data.lat, data.lon], { icon: volunteerIcon })
+      .addTo(map)
+      .bindPopup("🙋 Volunteer Location");
+  } else {
+    volunteerMapMarker.setLatLng([data.lat, data.lon]);
+  }
+});
+
+socket.on("emergency-stopped", (data) => {
+  emergencyActive = false;
+  stopVictimLocationUpdates();
+  currentEmergencyId = null;
+  if (volunteerMapMarker && map) {
+    map.removeLayer(volunteerMapMarker);
+    volunteerMapMarker = null;
+  }
+  animationTimers.forEach(timer => clearInterval(timer));
+  animationTimers = [];
+  const fsBox = document.getElementById("forceStopBox");
+  if (fsBox) fsBox.style.display = "none";
+  addSystemEvent("✅ Emergency has been stopped");
 });
 
 socket.on("volunteer-accepted", (data) => {
@@ -583,6 +661,8 @@ function saveRecordingToIndexedDB() {
 ----------------------------------------------------- */
 document.addEventListener("DOMContentLoaded", () => {
   initMap();
+  const fsBox = document.getElementById("forceStopBox");
+  if (fsBox) fsBox.style.display = "none";
 
   const alertBtn = document.getElementById("alertButton");
   const statusText = document.getElementById("statusText");
@@ -724,24 +804,39 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     if (mediaRecorder && emergencyRecording) {
-      mediaRecorder.stop();
+      try {
+        mediaRecorder.stop();
+      } catch (e) {
+        console.warn("MediaRecorder stop error:", e);
+      }
       emergencyRecording = false;
-      emergencyActive = false;
-
-      // stop all volunteer animations
-      animationTimers.forEach(timer => clearInterval(timer));
-      animationTimers = [];
-
-      // emit to server — tell volunteers emergency is over
-      socket.emit("emergency-ended", {
-        lat: userLat,
-        lon: userLon,
-        time: new Date().toISOString()
-      });
-
-      addSystemEvent("🛑 Emergency recording force-stopped");
-      addSystemEvent("✅ Volunteers have been notified — emergency ended");
-      document.getElementById("forceStopBox").style.display = "none";
     }
+
+    emergencyActive = false;
+    stopVictimLocationUpdates();
+
+    // stop all volunteer animations
+    animationTimers.forEach(timer => clearInterval(timer));
+    animationTimers = [];
+
+    const endingEmergencyId = currentEmergencyId;
+    currentEmergencyId = null;
+
+    if (volunteerMapMarker && map) {
+      map.removeLayer(volunteerMapMarker);
+      volunteerMapMarker = null;
+    }
+
+    // emit to server — tell volunteers emergency is over
+    socket.emit("emergency-ended", {
+      emergencyId: endingEmergencyId,
+      lat: userLat,
+      lon: userLon,
+      time: new Date().toISOString()
+    });
+
+    addSystemEvent("🛑 Emergency force-stopped");
+    addSystemEvent("✅ Volunteers have been notified — emergency ended");
+    document.getElementById("forceStopBox").style.display = "none";
   });
 });
