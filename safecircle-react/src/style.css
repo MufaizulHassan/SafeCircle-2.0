@@ -812,6 +812,45 @@ body {
   box-shadow: 0 0 6px var(--green);
 }
 
+.admin-map-legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 14px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.admin-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.admin-legend-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.admin-legend-dot--red {
+  background: var(--red);
+  box-shadow: 0 0 6px var(--red);
+}
+
+.admin-legend-dot--green {
+  background: var(--green);
+  box-shadow: 0 0 6px var(--green);
+}
+
+.admin-map-card #liveMap {
+  min-height: 360px;
+}
+
 #liveMap,
 .leaflet-container {
   width: 100%;

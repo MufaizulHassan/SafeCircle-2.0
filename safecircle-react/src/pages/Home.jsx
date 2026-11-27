@@ -364,9 +364,17 @@ export default function Home() {
   }, []);
 
   const handleAlert = () => {
+    if (!token) {
+      setStatusMessage("⚠️ Please log in first so your SOS alert can reach volunteers.");
+      addSystemEvent("⚠️ Not logged in — SOS dispatch requires an active session");
+      return;
+    }
     if (!userLocation.current.lat) {
       setStatusMessage("⚠️ Waiting for location... try again in a moment.");
       return;
+    }
+    if (!socket.connected) {
+      connectSocket();
     }
     setAlertActive(true);
     setStatusMessage("Sending alert...");

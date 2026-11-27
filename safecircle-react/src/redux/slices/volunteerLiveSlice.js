@@ -32,7 +32,11 @@ const volunteerLiveSlice = createSlice({
       state.activityLog.unshift(action.payload);
     },
     addLiveAlert(state, action) {
-      state.liveAlerts.unshift(action.payload);
+      const incoming = action.payload;
+      if (incoming.emergencyId && state.liveAlerts.some((a) => a.emergencyId === incoming.emergencyId)) {
+        return;
+      }
+      state.liveAlerts.unshift(incoming);
     },
     removeLiveAlert(state, action) {
       state.liveAlerts = state.liveAlerts.filter((a) => a.id !== action.payload);

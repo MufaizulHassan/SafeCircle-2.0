@@ -123,7 +123,13 @@ export default function VolunteerDashboard() {
         .bindPopup("🚨 Victim location");
     }
 
+    // Ensure Leaflet recalculates dimensions once container paints
+    const resizeTimer = setTimeout(() => {
+      mapInstance.current?.invalidateSize();
+    }, 100);
+
     return () => {
+      clearTimeout(resizeTimer);
       mapInstance.current?.remove();
       mapInstance.current = null;
     };
@@ -150,7 +156,10 @@ export default function VolunteerDashboard() {
           drawRoute(activeMission.lat, activeMission.lon);
         }
       },
-      (err) => console.warn("Location error:", err),
+      (err) => {
+        console.warn("Location error:", err);
+        addLog("⚠️ Location unavailable — enable GPS permission to receive alerts");
+      },
       { enableHighAccuracy: true }
     );
     return () => navigator.geolocation.clearWatch(watchId);
@@ -210,7 +219,7 @@ export default function VolunteerDashboard() {
       addLog("📍 Victim location updated");
     });
 
-    socket.on("admin-emergency-ended", () => {
+    const handleEmergencyEnded = () => {
       dispatch(clearMission());
       victimSocketId.current = null;
       clearInterval(liveUpdateInterval.current);
@@ -223,13 +232,30 @@ export default function VolunteerDashboard() {
         mapInstance.current.removeLayer(routeLine.current);
         routeLine.current = null;
       }
-    });
+      addLog("✅ Emergency ended");
+    };
+
+    const handleSocketConnect = () => {
+      if (isOnline && userLocation.current.lat) {
+        socket.emit("volunteer-online", {
+          name: volunteerName,
+          lat: userLocation.current.lat,
+          lon: userLocation.current.lon,
+        });
+      }
+    };
+
+    socket.on("emergency-stopped", handleEmergencyEnded);
+    socket.on("admin-emergency-ended", handleEmergencyEnded);
+    socket.on("connect", handleSocketConnect);
 
     return () => {
       socket.off("incoming-alert");
       socket.off("sos-severity-update");
       socket.off("victim-location-update");
-      socket.off("admin-emergency-ended");
+      socket.off("emergency-stopped", handleEmergencyEnded);
+      socket.off("admin-emergency-ended", handleEmergencyEnded);
+      socket.off("connect", handleSocketConnect);
       if (liveUpdateInterval.current) clearInterval(liveUpdateInterval.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -640,7 +666,7 @@ export default function VolunteerDashboard() {
             </span>
           </div>
         </div>
-        <div id="liveMap" ref={mapRef}></div>
+        <div id="liveMap" ref={mapRef} style={{ height: "380px", borderRadius: "14px" }}></div>
       </div>
     </div>
   );

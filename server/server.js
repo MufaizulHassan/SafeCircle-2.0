@@ -130,7 +130,7 @@ io.use(async (socket, next) => {
 
 // ===== SOCKET.IO =====
 // FIND VOLUNTEERS HELPER
-async function findVolunteers(emergencyId, io) {
+async function findVolunteers(emergencyId, io, { scheduleExpand = true } = {}) {
   const emergency = await Emergency.findById(emergencyId);
   if (!emergency || emergency.status !== "SEARCHING") return;
 
@@ -140,11 +140,17 @@ async function findVolunteers(emergencyId, io) {
   for (const volSocketId of Object.keys(connectedVolunteers)) {
     const vol = connectedVolunteers[volSocketId];
     if (vol.isBusy) continue;
-    if (emergency.notifiedVolunteerIds.includes(vol.userId)) continue;
+    if (emergency.notifiedVolunteerIds.some((id) => id.toString() === vol.userId)) continue;
 
-    const dist = getDistance(emergency.lat, emergency.lon, vol.lat, vol.lon);
+    const vLat = Number(vol.lat);
+    const vLon = Number(vol.lon);
+    if (!Number.isFinite(vLat) || !Number.isFinite(vLon)) continue;
+
+    const dist = getDistance(emergency.lat, emergency.lon, vLat, vLon);
     if (dist <= RADIUS_KM) {
       eligibleVolunteers.push({ ...vol, distance: dist.toFixed(2) });
+    } else {
+      console.log(`⏭️ Volunteer ${vol.name} is ${dist.toFixed(2)} km away (> ${RADIUS_KM} km)`);
     }
   }
 
@@ -170,23 +176,25 @@ async function findVolunteers(emergencyId, io) {
     notified: emergency.notifiedVolunteerIds.length,
   });
 
-  setTimeout(async () => {
-    const em = await Emergency.findById(emergencyId);
-    if (!em || em.status !== "SEARCHING") return;
+  if (scheduleExpand) {
+    setTimeout(async () => {
+      const em = await Emergency.findById(emergencyId);
+      if (!em || em.status !== "SEARCHING") return;
 
-    const activeCount = em.responders.filter((r) => r.status === "ACCEPTED").length;
-    if (activeCount < 5) {
-      if (em.currentRadius < 15) {
-        em.currentRadius += 5;
-        em.searchRound += 1;
-        await em.save();
-        console.log(`⏳ Timeout. Expanding radius to ${em.currentRadius}km for ${emergencyId}`);
-        findVolunteers(em._id, io);
-      } else {
-        console.log(`⏳ Timeout. Max radius reached for ${emergencyId}`);
+      const activeCount = em.responders.filter((r) => r.status === "ACCEPTED").length;
+      if (activeCount < 5) {
+        if (em.currentRadius < 25) {
+          em.currentRadius += 5;
+          em.searchRound += 1;
+          await em.save();
+          console.log(`⏳ Timeout. Expanding radius to ${em.currentRadius}km for ${emergencyId}`);
+          findVolunteers(em._id, io, { scheduleExpand: true });
+        } else {
+          console.log(`⏳ Timeout. Max radius reached for ${emergencyId}`);
+        }
       }
-    }
-  }, 30000); // 30 seconds
+    }, 30000); // 30 seconds
+  }
 }
 
 io.on("connection", (socket) => {
@@ -231,22 +239,64 @@ io.on("connection", (socket) => {
   socket.on("volunteer-online", async (data) => {
     if (socket.user.role !== "volunteer" && socket.user.role !== "admin") return;
 
-    const user = await User.findById(socket.user.id);
-    const isBusy = user ? user.volunteerAvailability === "BUSY" : false;
+    // Check if volunteer is genuinely on an active mission; clear stale BUSY flags from old restarts
+    const activeMission = await Emergency.exists({
+      status: { $in: ["SEARCHING", "ACTIVE"] },
+      responders: { $elemMatch: { userId: socket.user.id, status: "ACCEPTED" } },
+    });
+    const isBusy = Boolean(activeMission);
+    if (!isBusy) {
+      await User.findByIdAndUpdate(socket.user.id, { volunteerAvailability: "AVAILABLE" });
+    }
 
     const volData = {
       ...data,
-      name: socket.user.name,
+      lat: Number(data?.lat),
+      lon: Number(data?.lon),
+      name: data?.name || socket.user.name,
       socketId: socket.id,
       userId: socket.user.id,
       isBusy,
     };
     connectedVolunteers[socket.id] = volData;
-    console.log(`✅ Volunteer online: ${socket.user.name}`);
+    console.log(`✅ Volunteer online: ${volData.name} (${socket.user.name})`);
     io.to("admins").emit("admin-volunteer-online", {
       ...volData,
       socketId: socket.id,
     });
+
+    // Immediately notify this newly online volunteer of any nearby SEARCHING emergencies
+    if (!isBusy && Number.isFinite(volData.lat) && Number.isFinite(volData.lon)) {
+      const searchingEmergencies = await Emergency.find({ status: "SEARCHING" });
+      for (const em of searchingEmergencies) {
+        const alreadyAccepted = em.responders.some(
+          (r) => r.userId.toString() === socket.user.id && r.status === "ACCEPTED"
+        );
+        if (alreadyAccepted) continue;
+
+        const dist = getDistance(em.lat, em.lon, volData.lat, volData.lon);
+        if (dist <= em.currentRadius) {
+          if (!em.notifiedVolunteerIds.some((id) => id.toString() === socket.user.id)) {
+            em.notifiedVolunteerIds.push(socket.user.id);
+            em.responders.push({ userId: socket.user.id, status: "PENDING" });
+            await em.save();
+          }
+          socket.emit("incoming-alert", {
+            emergencyId: em._id.toString(),
+            victimSocketId: em.userId.toString(),
+            lat: em.lat,
+            lon: em.lon,
+            distance: dist.toFixed(2),
+            time: new Date(),
+          });
+          io.to(`emergency_${em._id}`).emit("alert-confirmed", {
+            emergencyId: em._id.toString(),
+            notified: em.notifiedVolunteerIds.length,
+          });
+          console.log(`📢 Notified newly-online volunteer ${volData.name} (${dist.toFixed(2)} km away)`);
+        }
+      }
+    }
   });
 
   function takeVolunteerOffline() {
@@ -272,6 +322,9 @@ io.on("connection", (socket) => {
       console.log("⚠️ Existing active emergency found for user. Restoring session.");
       socket.join(`emergency_${emergency._id}`);
       socket.emit("existing-emergency-restored", { emergencyId: emergency._id.toString() });
+      if (emergency.status === "SEARCHING") {
+        findVolunteers(emergency._id, io, { scheduleExpand: false });
+      }
       return;
     }
 
