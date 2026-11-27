@@ -1,3 +1,4 @@
+import os
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -84,8 +85,14 @@ class TextIn(BaseModel):
     text: str
 
 
+from fastapi import Header, HTTPException
+
+NLP_SECRET = os.environ.get("NLP_SECRET", "")
+
 @app.post("/classify")
-def classify(payload: TextIn):
+def classify(payload: TextIn, x_nlp_secret: str = Header(default="")):
+    if NLP_SECRET and x_nlp_secret != NLP_SECRET:
+        raise HTTPException(status_code=403, detail="Forbidden")
     text = payload.text
 
     # Same tokenization your notebook uses at inference time (Cell 18)

@@ -54,4 +54,7 @@ const emergencySchema = new mongoose.Schema(
 // Fast lookup: find a user's active emergency
 emergencySchema.index({ userId: 1, status: 1 });
 
+// Phase 2: Auto-archive resolved emergencies after 90 days to protect Atlas free tier quota
+emergencySchema.index({ completedAt: 1 }, { expireAfterSeconds: 7776000, partialFilterExpression: { status: { $in: ["COMPLETED", "CANCELLED"] } } });
+
 module.exports = mongoose.model("Emergency", emergencySchema);

@@ -29,7 +29,7 @@ const volunteerIcon = L.icon({
   shadowSize: [41, 41],
 });
 
-import { socket, connectSocket } from "../socket";
+import { socket, connectSocket, resumeEmergency } from "../socket";
 import { apiFetch } from "../api/fetch";
 
 function haversineKm(lat1, lon1, lat2, lon2) {
@@ -72,44 +72,49 @@ export default function Home() {
     setSystemEvents((prev) => [{ message, time }, ...prev]);
   };
 
-  const blobToBase64 = (blob) =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(reader.result.split(",")[1]);
-      reader.onerror = reject;
-      reader.readAsDataURL(blob);
-    });
-
+  // Phase 2: Upload via FormData (multipart) — replaces Base64 JSON.
+  // This avoids ~33% size overhead and works with the new GridFS endpoint.
   const saveAndUploadRecording = async () => {
     if (recordedChunksRef.current.length === 0) return;
     const blob = new Blob(recordedChunksRef.current, { type: "video/webm" });
 
-    const request = indexedDB.open("SafeCircleEvidenceDB", 1);
-    request.onupgradeneeded = (e) => {
-      const db = e.target.result;
-      if (!db.objectStoreNames.contains("recordings")) {
-        db.createObjectStore("recordings", { keyPath: "id", autoIncrement: true });
-      }
-    };
-    request.onsuccess = (e) => {
-      const db = e.target.result;
-      const tx = db.transaction("recordings", "readwrite");
-      tx.objectStore("recordings").add({
-        blob,
-        date: new Date().toISOString(),
-        lat: userLocation.current.lat,
-        lon: userLocation.current.lon,
-      });
-    };
-
+    // Keep a local IndexedDB copy as a fallback safety net
     try {
-      const videoBase64 = await blobToBase64(blob);
+      const request = indexedDB.open("SafeCircleEvidenceDB", 1);
+      request.onupgradeneeded = (e) => {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains("recordings")) {
+          db.createObjectStore("recordings", { keyPath: "id", autoIncrement: true });
+        }
+      };
+      request.onsuccess = (e) => {
+        const db = e.target.result;
+        const tx = db.transaction("recordings", "readwrite");
+        tx.objectStore("recordings").add({
+          blob,
+          date: new Date().toISOString(),
+          lat: userLocation.current.lat,
+          lon: userLocation.current.lon,
+        });
+      };
+    } catch (idbErr) {
+      console.warn("IndexedDB save failed:", idbErr);
+    }
+
+    // Upload to server via multipart FormData
+    try {
+      const formData = new FormData();
+      formData.append("video", blob, `evidence_${Date.now()}.webm`);
+      if (userLocation.current.lat) formData.append("lat", userLocation.current.lat);
+      if (userLocation.current.lon) formData.append("lon", userLocation.current.lon);
+
       await apiFetch("/api/evidence", {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify({ videoBase64, lat: userLocation.current.lat, lon: userLocation.current.lon, time: new Date().toISOString() }),
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        // No Content-Type header — browser sets multipart/form-data boundary automatically
+        body: formData,
       });
-      addSystemEvent("☁️ Evidence synced to server");
+      addSystemEvent("☁️ Evidence synced to server (GridFS)");
     } catch (err) {
       console.warn("Evidence sync failed:", err);
       addSystemEvent("⚠️ Evidence saved locally only");
@@ -334,12 +339,21 @@ export default function Home() {
       addSystemEvent(`🧠 AI: "${data.text}" → ${data.emotion.toUpperCase()} (${data.severity.toUpperCase()})`);
     });
 
+    socket.on("reconnect", () => {
+      if (emergencyIdRef.current) {
+        resumeEmergency(emergencyIdRef.current);
+        addSystemEvent("🔄 Reconnected to emergency channel");
+      }
+    });
+
     return () => {
+      socket.off("existing-emergency-restored");
       socket.off("alert-confirmed");
       socket.off("volunteer-accepted");
       socket.off("volunteer-location-update");
       socket.off("emergency-stopped");
       socket.off("sos-severity-update");
+      socket.off("reconnect");
       if (liveUpdateInterval.current) clearInterval(liveUpdateInterval.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

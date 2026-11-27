@@ -1,4 +1,7 @@
 // server/models/Evidence.js
+// Phase 2: Migrated from storing raw video Buffer (hits 16MB BSON limit)
+// to storing a GridFS file ID reference. The actual video bytes live in
+// MongoDB GridFS chunks — only the metadata lives here.
 const mongoose = require("mongoose");
 
 const evidenceSchema = new mongoose.Schema({
@@ -7,8 +10,9 @@ const evidenceSchema = new mongoose.Schema({
     ref: "User",
     default: null,
   },
-  video: {
-    type: Buffer,
+  // GridFS file ID — use this to stream the video via /api/evidence/:id/file
+  fileId: {
+    type: mongoose.Schema.Types.ObjectId,
     required: true,
   },
   mimeType: {

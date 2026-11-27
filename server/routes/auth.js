@@ -20,19 +20,13 @@ const router = express.Router();
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
+// Fix 1B: Import MongoDB-backed OTP model (replaces in-memory otpStore = {})
+const Otp = require("../models/Otp");
 const { protect, requireRole } = require("../middleware/auth");
-
-const otpStore = {}; // demo only — resets on server restart
+const validate = require("../middleware/validate");
+const { signupSchema, loginSchema, updateProfileSchema, changePasswordSchema } = require("../middleware/schemas");
 
 const nodemailer = require("nodemailer");
-
-// const transporter = nodemailer.createTransport({
-//   service: "gmail",
-//   auth: {
-//     user: process.env.GMAIL_USER,
-//     pass: process.env.GMAIL_APP_PASSWORD,
-//   },
-// });
 
 const transporter = nodemailer.createTransport({
   service: "gmail",
@@ -54,13 +48,9 @@ function getInitialRole(email) {
 }
 
 // ===== SIGNUP =====
-router.post("/signup", authLimiter, async (req, res) => {
+router.post("/signup", authLimiter, validate(signupSchema), async (req, res) => {
   try {
     const { name, email, phone, password, trustedContacts } = req.body;
-
-    if (typeof email !== 'string' || typeof password !== 'string') {
-      return res.status(400).json({ success: false, message: 'Invalid input' });
-    }
 
     const existing = await User.findOne({ email });
     if (existing) {
@@ -81,8 +71,9 @@ router.post("/signup", authLimiter, async (req, res) => {
 
     await user.save();
 
+    // Fix 1A: Added role to JWT payload so RBAC works without extra DB lookups
     const token = jwt.sign(
-      { id: user._id, email: user.email, name: user.name },
+      { id: user._id, email: user.email, name: user.name, role: user.role },
       process.env.JWT_SECRET,
       { expiresIn: "30d" }
     );
@@ -106,13 +97,9 @@ router.post("/signup", authLimiter, async (req, res) => {
 });
 
 // ===== LOGIN =====
-router.post("/login", authLimiter, async (req, res) => {
+router.post("/login", authLimiter, validate(loginSchema), async (req, res) => {
   try {
     const { email, password } = req.body;
-
-    if (typeof email !== 'string' || typeof password !== 'string') {
-      return res.status(400).json({ success: false, message: 'Invalid input' });
-    }
 
     const user = await User.findOne({ email });
     if (!user) {
@@ -124,8 +111,9 @@ router.post("/login", authLimiter, async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid email or password" });
     }
 
+    // Fix 1A: Added role to JWT payload
     const token = jwt.sign(
-      { id: user._id, email: user.email, name: user.name },
+      { id: user._id, email: user.email, name: user.name, role: user.role },
       process.env.JWT_SECRET,
       { expiresIn: "30d" }
     );
@@ -155,7 +143,7 @@ router.get("/profile", protect, async (req, res) => {
 });
 
 // ===== UPDATE PROFILE =====
-router.put("/update-profile", protect, async (req, res) => {
+router.put("/update-profile", protect, validate(updateProfileSchema), async (req, res) => {
   try {
     const { name, phone, trustedContacts } = req.body;
 
@@ -165,8 +153,9 @@ router.put("/update-profile", protect, async (req, res) => {
       { new: true }
     ).select("-password");
 
+    // Fix 1A: Added role to JWT payload on profile update too
     const newToken = jwt.sign(
-      { id: updatedUser._id, email: updatedUser.email, name: updatedUser.name },
+      { id: updatedUser._id, email: updatedUser.email, name: updatedUser.name, role: updatedUser.role },
       process.env.JWT_SECRET,
       { expiresIn: "30d" }
     );
@@ -191,7 +180,7 @@ router.put("/update-profile", protect, async (req, res) => {
 });
 
 // ===== CHANGE PASSWORD =====
-router.put("/change-password", protect, async (req, res) => {
+router.put("/change-password", protect, validate(changePasswordSchema), async (req, res) => {
   try {
     const { currentPassword, newPassword } = req.body;
     const user = await User.findById(req.user._id);
@@ -312,14 +301,21 @@ router.post("/send-volunteer-otp", protect, otpLimiter, async (req, res) => {
 
   const crypto = require('crypto');
   const otp = crypto.randomInt(100000, 1000000).toString();
-  otpStore[email] = { otp, expiresAt: Date.now() + 5 * 60 * 1000 };
+
+  // Fix 1B: Save OTP to MongoDB (TTL 10 min) instead of in-memory otpStore
+  try {
+    await Otp.saveOtp(email, otp);
+  } catch (err) {
+    console.error("OTP save error:", err);
+    return res.status(500).json({ success: false, message: "Failed to generate OTP" });
+  }
 
   try {
     await transporter.sendMail({
       from: `"SafeCircle" <${process.env.GMAIL_USER}>`,
       to: email,
       subject: "Your SafeCircle Volunteer Verification Code",
-      html: `<p>Your OTP for volunteer registration is:</p><h2>${otp}</h2><p>This code expires in 5 minutes.</p>`,
+      html: `<p>Your OTP for volunteer registration is:</p><h2>${otp}</h2><p>This code expires in 10 minutes.</p>`,
     });
     res.json({ success: true, message: "OTP sent to your email — check inbox" });
   } catch (err) {
@@ -332,18 +328,21 @@ router.post("/send-volunteer-otp", protect, otpLimiter, async (req, res) => {
 
 
 // ===== VERIFY VOLUNTEER OTP =====
-router.post("/verify-volunteer-otp", protect, otpLimiter, (req, res) => {
+// Fix 1B: Uses MongoDB Otp model — survives server restarts on Render free tier
+router.post("/verify-volunteer-otp", protect, otpLimiter, async (req, res) => {
   const { email, otp } = req.body;
-  const record = otpStore[email];
 
-  if (!record || record.expiresAt < Date.now()) {
-    return res.json({ success: true, valid: false, message: "OTP expired or not found" });
+  if (!email || !otp) {
+    return res.status(400).json({ success: false, message: "Email and OTP required" });
   }
 
-  const valid = record.otp === otp;
-  if (valid) delete otpStore[email];
-
-  res.json({ success: true, valid });
+  try {
+    const valid = await Otp.verifyOtp(email, otp);
+    res.json({ success: true, valid, message: valid ? "OTP verified" : "OTP expired or incorrect" });
+  } catch (err) {
+    console.error("OTP verify error:", err);
+    res.status(500).json({ success: false, message: "Server error" });
+  }
 });
 
 // ===== APPLY TO BECOME A VOLUNTEER (full form) =====

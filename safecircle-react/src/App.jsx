@@ -10,6 +10,7 @@ import VolunteerDashboard from "./pages/VolunteerDashboard";
 import AdminDashboard from "./pages/AdminDashboard";
 import EvidenceViewer from "./pages/EvidenceViewer";
 import VolunteerRegister from "./pages/VolunteerRegister";
+import NotFound from "./pages/NotFound";
 
 
 
@@ -27,6 +28,7 @@ function App() {
         <Route path="/admin-dashboard" element={<ProtectedRoute role="admin"><AdminDashboard /></ProtectedRoute>} />
         <Route path="/evidence" element={<ProtectedRoute><EvidenceViewer /></ProtectedRoute>} />
         <Route path="/volunteer-register" element={<ProtectedRoute><VolunteerRegister /></ProtectedRoute>} />
+        <Route path="*" element={<NotFound />} />
       </Routes>
       <Footer />
     </>
