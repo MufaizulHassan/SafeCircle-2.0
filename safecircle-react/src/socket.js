@@ -1,8 +1,4 @@
 // safecircle-react/src/socket.js
-// Phase 3: Added reconnection strategy for Render free tier which drops
-// WebSocket connections after spin-down. On reconnect the socket re-identifies
-// itself so the server can restore the user's room membership.
-
 import { io } from "socket.io-client";
 import { store } from "./redux/store";
 
@@ -18,34 +14,15 @@ export const socket = io(BACKEND_URL, {
   randomizationFactor: 0.3,
 });
 
-// Re-identify and optionally resume an active emergency after reconnect
-socket.on("connect", () => {
-  const state = store.getState();
-  const user = state.auth?.user;
-  const token = state.auth?.token;
-
-  // Re-send auth token so the server can re-attach socket to JWT middleware
-  if (token) {
-    socket.auth = { token };
-  }
-
-  // Re-join user's private room
-  if (user?.id) {
-    socket.emit("identify", user.id);
-  }
-
-  console.log("🔗 Socket connected:", socket.id);
-});
-
 socket.on("disconnect", (reason) => {
   console.warn("⚠️ Socket disconnected:", reason);
 });
 
-socket.on("reconnect", (attempt) => {
+socket.io.on("reconnect", (attempt) => {
   console.log(`🔄 Socket reconnected after ${attempt} attempt(s)`);
 });
 
-socket.on("reconnect_failed", () => {
+socket.io.on("reconnect_failed", () => {
   console.error("❌ Socket reconnection failed after all attempts");
 });
 
@@ -58,15 +35,32 @@ export function connectSocket() {
 }
 
 // Disconnect cleanly
-export function disconnectSocket() {
-  socket.disconnect();
-}
+store.subscribe(() => {
+  const token = store.getState().auth.token;
+  if (!token && socket.active) socket.disconnect();
+});
 
-// Call this after reconnect when a victim has an active emergency
-// to re-join the emergency room on the server side
-export function resumeEmergency(emergencyId) {
-  if (!emergencyId) return;
-  socket.emit("resume-emergency", { emergencyId });
+export async function requestSocket(event, data = {}) {
+  const token = store.getState().auth.token;
+  if (!token) throw new Error("Sign in to connect.");
+  connectSocket();
+  if (!socket.connected) {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        socket.off("connect", onConnect);
+        reject(new Error("Could not connect to the server."));
+      }, 8000);
+      function onConnect() {
+        clearTimeout(timer);
+        resolve();
+      }
+      socket.once("connect", onConnect);
+    });
+  }
+  if (!socket.connected || store.getState().auth.token !== token) {
+    throw new Error("The connection changed. Try again.");
+  }
+  return socket.timeout(8000).emitWithAck(event, data);
 }
 
 export default socket;

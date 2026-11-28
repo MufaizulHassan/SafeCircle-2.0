@@ -1,4 +1,5 @@
 import { createSlice } from "@reduxjs/toolkit";
+import { logout } from "./authSlice.js";
 
 // Same idea as volunteerLiveSlice — keeps AdminDashboard's live socket
 // data outside the component so it survives you clicking to another
@@ -15,17 +16,24 @@ const adminLiveSlice = createSlice({
   initialState,
   reducers: {
     addAlert(state, action) {
-      state.alerts.unshift(action.payload);
+      const incident = action.payload;
+      const index = state.alerts.findIndex((alert) => alert.emergencyId === incident.emergencyId);
+      if (index < 0) state.alerts.unshift(incident);
+      else state.alerts[index] = { ...incident, notified: Math.max(state.alerts[index].notified, incident.notified) };
     },
-    clearAlerts(state) {
-      state.alerts = [];
-    },
-    setOnlineVolunteers(state, action) {
-      state.onlineVolunteers = action.payload;
+    setAdminSnapshot(state, action) {
+      state.alerts = action.payload.incidents;
+      state.onlineVolunteers = action.payload.volunteers;
+      const activeIds = new Set(state.alerts.map((alert) => alert.emergencyId));
+      for (const id of Object.keys(state.alertSeverities)) {
+        if (!activeIds.has(id)) delete state.alertSeverities[id];
+      }
+      if (state.liveAI && !activeIds.has(state.liveAI.emergencyId)) state.liveAI = null;
     },
     addOnlineVolunteer(state, action) {
-      const exists = state.onlineVolunteers.find((v) => v.socketId === action.payload.socketId);
-      if (!exists) state.onlineVolunteers.push(action.payload);
+      const index = state.onlineVolunteers.findIndex((v) => v.socketId === action.payload.socketId);
+      if (index < 0) state.onlineVolunteers.push(action.payload);
+      else state.onlineVolunteers[index] = action.payload;
     },
     removeOnlineVolunteer(state, action) {
       state.onlineVolunteers = state.onlineVolunteers.filter((v) => v.socketId !== action.payload);
@@ -34,21 +42,22 @@ const adminLiveSlice = createSlice({
       state.liveAI = action.payload;
     },
     setAlertSeverity(state, action) {
-      const { victimSocketId, ...severity } = action.payload;
-      state.alertSeverities[victimSocketId] = severity;
+      const { emergencyId, ...severity } = action.payload;
+      if (emergencyId) state.alertSeverities[emergencyId] = severity;
     },
-    clearIncident(state) {
-      state.alerts = [];
-      state.liveAI = null;
-      state.alertSeverities = {};
+    clearIncident(state, action) {
+      const emergencyId = action.payload;
+      state.alerts = state.alerts.filter((alert) => alert.emergencyId !== emergencyId);
+      delete state.alertSeverities[emergencyId];
+      if (state.liveAI?.emergencyId === emergencyId) state.liveAI = null;
     },
   },
+  extraReducers: (builder) => builder.addCase(logout, () => initialState),
 });
 
 export const {
   addAlert,
-  clearAlerts,
-  setOnlineVolunteers,
+  setAdminSnapshot,
   addOnlineVolunteer,
   removeOnlineVolunteer,
   setLiveAI,

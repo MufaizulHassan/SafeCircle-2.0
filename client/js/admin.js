@@ -10,6 +10,7 @@ let totalAlertsCount = 0;
 let resolvedCount = 0;
 let activeAlertsCount = 0;
 let alertMarkers = {};
+const closedIncidents = new Set();
 let volunteerMarkers = {};
 
 // ===== MAP ICONS =====
@@ -48,6 +49,7 @@ function updateStats() {
 
 // ===== ADD ALERT TO UI =====
 function addAlertToUI(data) {
+  if (closedIncidents.has(data.emergencyId)) return false;
   const list = document.getElementById("alertsList");
 
   // remove empty message
@@ -55,8 +57,14 @@ function addAlertToUI(data) {
   if (empty) empty.remove();
 
   const id = data.emergencyId ? "emr-" + data.emergencyId : "alert-" + Date.now();
-  if (document.getElementById(id)) {
-    return; // Already displayed, avoid duplicates
+  const existing = document.getElementById(id);
+  if (existing) {
+    if (existing.dataset.resolved === "true") return false;
+    existing.querySelector(".alert-coordinates").textContent = `📍 Lat: ${data.lat.toFixed(4)}, Lon: ${data.lon.toFixed(4)}`;
+    const count = existing.querySelector(".notified-count");
+    count.textContent = Math.max(Number(count.textContent), data.notified || 0);
+    alertMarkers[id]?.setLatLng([data.lat, data.lon]);
+    return false;
   }
 
   const div = document.createElement("div");
@@ -69,7 +77,7 @@ function addAlertToUI(data) {
       <span class="alert-row-title">🚨 SOS Alert</span>
       <span class="alert-row-time">${new Date(data.time).toLocaleTimeString()}</span>
     </div>
-    <p>📍 Lat: ${data.lat.toFixed(4)}, Lon: ${data.lon.toFixed(4)}</p>
+    <p class="alert-coordinates">📍 Lat: ${data.lat.toFixed(4)}, Lon: ${data.lon.toFixed(4)}</p>
     <p>👥 Notified: <span class="notified-count">${data.notified || 0}</span> volunteer(s)</p>
     <button class="resolve-btn" data-id="${id}">✅ Mark Resolved</button>
   `;
@@ -91,10 +99,14 @@ function addAlertToUI(data) {
     alertMarkers[id] = marker;
     adminMap.setView([data.lat, data.lon], 14);
   }
+  return true;
 }
 
 // ===== RESOLVE ALERT =====
-function resolveAlert(id) {
+function markResolved(emergencyId) {
+  if (!emergencyId) return;
+  closedIncidents.add(emergencyId);
+  const id = "emr-" + emergencyId;
   const card = document.getElementById(id);
   if (!card) return;
 
@@ -117,21 +129,24 @@ function resolveAlert(id) {
     adminMap.removeLayer(alertMarkers[id]);
     delete alertMarkers[id];
   }
+}
 
-  // Persist to MongoDB backend single source of truth
-  const emergencyId = card.dataset.emergencyId || (id.startsWith("emr-") ? id.slice(4) : null);
-  if (emergencyId) {
-    const token = localStorage.getItem("sc_token");
-    fetch(`/api/system/emergency/${emergencyId}/resolve`, {
+async function resolveAlert(id) {
+  const card = document.getElementById(id);
+  if (!card?.dataset.emergencyId || card.dataset.resolved === "true") return;
+  const emergencyId = card.dataset.emergencyId;
+  const button = card.querySelector(".resolve-btn");
+  if (button) button.disabled = true;
+  try {
+    const response = await fetch(`/api/system/emergency/${emergencyId}/resolve`, {
       method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
-      body: JSON.stringify({ status: "COMPLETED" })
-    }).catch((err) => {
-      console.warn("Backend emergency resolve call failed:", err);
+      headers: { Authorization: `Bearer ${localStorage.getItem("sc_token")}` },
     });
+    if (!response.ok) throw new Error("Could not confirm that this emergency was resolved.");
+    markResolved(emergencyId);
+  } catch (err) {
+    if (button) button.disabled = false;
+    alert(err.message);
   }
 }
 
@@ -144,7 +159,12 @@ function addVolunteerToUI(data) {
 
   // avoid duplicates
   const existing = document.getElementById(`vol-${data.socketId}`);
-  if (existing) return;
+  if (existing) {
+    existing.querySelector(".volunteer-display-name").textContent = data.name;
+    existing.querySelector(".volunteer-row-info").textContent = `📍 ${data.lat.toFixed(4)}, ${data.lon.toFixed(4)}`;
+    volunteerMarkers[data.socketId]?.setLatLng([data.lat, data.lon]);
+    return;
+  }
 
   const div = document.createElement("div");
   div.className = "volunteer-row";
@@ -153,7 +173,7 @@ function addVolunteerToUI(data) {
   div.innerHTML = `
     <div>
       <div class="volunteer-row-name">
-        <span class="online-dot"></span>${data.name}
+        <span class="online-dot"></span><span class="volunteer-display-name"></span>
       </div>
       <div class="volunteer-row-info">
         📍 ${data.lat.toFixed(4)}, ${data.lon.toFixed(4)}
@@ -161,14 +181,17 @@ function addVolunteerToUI(data) {
     </div>
     <div style="font-size:0.75rem; color:#6b7280;">Online</div>
   `;
+  div.querySelector(".volunteer-display-name").textContent = data.name;
 
   list.appendChild(div);
 
   // add to map
   if (adminMap) {
+    const popup = document.createElement("span");
+    popup.textContent = `🟢 ${data.name} (online)`;
     const marker = L.marker([data.lat, data.lon], { icon: volIcon })
       .addTo(adminMap)
-      .bindPopup(`🟢 ${data.name} (online)`);
+      .bindPopup(popup);
     volunteerMarkers[data.socketId] = marker;
   }
 
@@ -196,32 +219,68 @@ function removeVolunteerFromUI(socketId) {
   }
 }
 
-// ===== SOCKET EVENTS =====
-socket.on("connect", () => {
-  console.log("🔗 Admin connected:", socket.id);
-  // register as admin
-  socket.emit("admin-online");
+let pendingAdminEvents = null;
+
+function onceSynced(apply) {
+  return (data) => {
+    if (pendingAdminEvents) pendingAdminEvents.push(() => apply(data));
+    else apply(data);
+  };
+}
+
+function showAlert(data) {
+  if (addAlertToUI(data)) {
+    totalAlertsCount++;
+    activeAlertsCount++;
+    updateStats();
+  }
+  if (data.responders) showResponder(data.emergencyId, data.responders[0]?.volunteerName);
+}
+
+socket.on("connect", async () => {
+  const pending = [];
+  pendingAdminEvents = pending;
+  try {
+    const result = await socket.timeout(8000).emitWithAck("sync-admin", {});
+    if (pendingAdminEvents !== pending || !result.success) return;
+    const activeIds = new Set(result.incidents.map((incident) => incident.emergencyId));
+    for (const card of document.querySelectorAll("#alertsList .alert-row[data-emergency-id]")) {
+      if (!activeIds.has(card.dataset.emergencyId)) markResolved(card.dataset.emergencyId);
+    }
+    result.incidents.forEach(showAlert);
+
+    const onlineIds = new Set(result.volunteers.map((volunteer) => volunteer.socketId));
+    for (const id of Object.keys(volunteerMarkers)) {
+      if (!onlineIds.has(id)) removeVolunteerFromUI(id);
+    }
+    result.volunteers.forEach(addVolunteerToUI);
+  } catch (error) {
+    console.warn("Could not refresh the admin dashboard:", error.message);
+  } finally {
+    if (pendingAdminEvents === pending) {
+      pendingAdminEvents = null;
+      pending.forEach((apply) => apply());
+    }
+  }
 });
 
-socket.on("connect_error", (err) => {
-  console.warn("⚠️ Server connection error:", err.message);
-});
+socket.on("disconnect", () => { pendingAdminEvents = null; });
+socket.on("admin-new-alert", onceSynced(showAlert));
+socket.on("admin-incident-updated", onceSynced(showAlert));
+socket.on("admin-emergency-ended", onceSynced(({ emergencyId }) => markResolved(emergencyId)));
+socket.on("admin-volunteer-online", onceSynced(addVolunteerToUI));
+socket.on("admin-volunteer-offline", onceSynced(({ socketId }) => removeVolunteerFromUI(socketId)));
 
-// new SOS alert
-socket.on("admin-new-alert", (data) => {
-  totalAlertsCount++;
-  activeAlertsCount++;
-  updateStats();
-  addAlertToUI(data);
-});
-
-// Volunteer responded
-socket.on("volunteer-accepted", (data) => {
-  if (!data.emergencyId) return;
-  const cardId = "emr-" + data.emergencyId;
+function showResponder(emergencyId, name) {
+  if (!emergencyId) return;
+  const cardId = "emr-" + emergencyId;
   const card = document.getElementById(cardId);
-  if (!card) return;
+  if (!card || card.dataset.resolved === "true") return;
   let volInfo = card.querySelector(".vol-resp-info");
+  if (!name) {
+    volInfo?.remove();
+    return;
+  }
   if (!volInfo) {
     volInfo = document.createElement("p");
     volInfo.className = "vol-resp-info";
@@ -231,70 +290,11 @@ socket.on("volunteer-accepted", (data) => {
     if (btn) card.insertBefore(volInfo, btn);
     else card.appendChild(volInfo);
   }
-  volInfo.textContent = `🙋 ${data.volunteerName} is responding`;
-});
+  volInfo.textContent = `🙋 ${name} is responding`;
+}
 
-// Emergency ended — ONLY resolve the matching emergency
-socket.on("admin-emergency-ended", (data) => {
-  console.log("✅ Emergency ended:", data);
-
-  const emergencyId = data.emergencyId;
-  const targetId = emergencyId ? "emr-" + emergencyId : null;
-
-  if (targetId && document.getElementById(targetId)) {
-    const card = document.getElementById(targetId);
-    if (card.dataset.resolved !== "true") {
-      card.dataset.resolved = "true";
-      card.style.borderColor = "rgba(34, 197, 94, 0.4)";
-      card.style.background = "rgba(34, 197, 94, 0.06)";
-      const title = card.querySelector(".alert-row-title");
-      if (title) title.textContent = "✅ Resolved";
-      const btn = card.querySelector(".resolve-btn");
-      if (btn) btn.remove();
-
-      resolvedCount++;
-      activeAlertsCount = Math.max(0, activeAlertsCount - 1);
-      updateStats();
-
-      if (alertMarkers[targetId] && adminMap) {
-        adminMap.removeLayer(alertMarkers[targetId]);
-        delete alertMarkers[targetId];
-      }
-    }
-  } else {
-    // If no specific card matches (or no emergencyId sent), only resolve if exactly 1 active alert exists
-    const list = document.getElementById("alertsList");
-    const activeAlerts = list.querySelectorAll(".alert-row:not([data-resolved='true'])");
-    if (activeAlerts.length === 1) {
-      resolveAlert(activeAlerts[0].id);
-    }
-  }
-
-  // add to activity log
-  const list = document.getElementById("alertsList");
-  const endMsg = document.createElement("div");
-  endMsg.className = "alert-row";
-  endMsg.style.borderColor = "rgba(34, 197, 94, 0.4)";
-  endMsg.style.background = "rgba(34, 197, 94, 0.06)";
-  endMsg.innerHTML = `
-    <div class="alert-row-header">
-      <span class="alert-row-title" style="color:#22c55e;">✅ Emergency Ended</span>
-      <span class="alert-row-time">${new Date(data.time).toLocaleTimeString()}</span>
-    </div>
-    <p style="color:#22c55e;">Emergency ${emergencyId ? '#' + emergencyId.slice(-6) : ''} resolved</p>
-  `;
-  list.prepend(endMsg);
-});
-
-// volunteer came online
-socket.on("admin-volunteer-online", (data) => {
-  addVolunteerToUI(data);
-});
-
-// volunteer went offline
-socket.on("admin-volunteer-offline", (data) => {
-  removeVolunteerFromUI(data.socketId);
-});
+socket.on("incident-responders", onceSynced(({ emergencyId, responders }) =>
+  showResponder(emergencyId, responders[0]?.volunteerName)));
 
 // ===== INIT =====
 document.addEventListener("DOMContentLoaded", () => {

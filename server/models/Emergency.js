@@ -43,6 +43,10 @@ const emergencySchema = new mongoose.Schema(
     // Search state
     currentRadius: { type: Number, default: 5 },
     searchRound: { type: Number, default: 1 },
+    nextSearchAt: Date,
+    // Only open incidents created by the current server have this key.
+    // Legacy incidents are still found by their owner and status.
+    activeKey: String,
 
     // Timestamps for terminal states
     completedAt: Date,
@@ -53,6 +57,7 @@ const emergencySchema = new mongoose.Schema(
 
 // Fast lookup: find a user's active emergency
 emergencySchema.index({ userId: 1, status: 1 });
+emergencySchema.index({ activeKey: 1 }, { unique: true, sparse: true });
 
 // Phase 2: Auto-archive resolved emergencies after 90 days to protect Atlas free tier quota
 emergencySchema.index({ completedAt: 1 }, { expireAfterSeconds: 7776000, partialFilterExpression: { status: { $in: ["COMPLETED", "CANCELLED"] } } });

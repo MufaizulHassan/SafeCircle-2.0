@@ -20,7 +20,7 @@ const alertIcon = L.icon({
   shadowSize: [41, 41],
 });
 
-import { socket, connectSocket } from "../socket";
+import { socket, connectSocket, requestSocket } from "../socket";
 import { apiFetch } from "../api/fetch";
 import {
   addAlert,
@@ -29,7 +29,15 @@ import {
   setLiveAI,
   setAlertSeverity,
   clearIncident,
+  setAdminSnapshot,
+
 } from "../redux/slices/adminLiveSlice";
+
+function volunteerPopup(name) {
+  const node = document.createElement("span");
+  node.textContent = name;
+  return node;
+}
 
 export default function AdminDashboard() {
   const { token } = useSelector((state) => state.auth);
@@ -39,6 +47,7 @@ export default function AdminDashboard() {
     (state) => state.adminLive
   );
 
+  const [connectionState, setConnectionState] = useState("syncing");
   const [users, setUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(true);
 
@@ -48,110 +57,128 @@ export default function AdminDashboard() {
   const volunteerMarkers = useRef({});
 
   useEffect(() => {
-    if (mapInstance.current) return;
-    mapInstance.current = L.map(mapRef.current).setView([28.6139, 77.209], 11);
+    const map = L.map(mapRef.current).setView([28.6139, 77.209], 11);
+    mapInstance.current = map;
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "&copy; OpenStreetMap contributors",
-    }).addTo(mapInstance.current);
-
-    alerts.forEach((data) => {
-      if (data.lat && data.lon) {
-        const marker = L.marker([data.lat, data.lon], { icon: alertIcon })
-          .addTo(mapInstance.current)
-          .bindPopup(`🚨 Alert — ${data.notified} notified`);
-        alertMarkers.current[data.id] = marker;
-      }
-    });
-
-    onlineVolunteers.forEach((v) => {
-      if (v.lat && v.lon) {
-        const marker = L.circleMarker([v.lat, v.lon], { color: "#22c55e", radius: 8 })
-          .addTo(mapInstance.current)
-          .bindPopup(v.name);
-        volunteerMarkers.current[v.socketId] = marker;
-      }
-    });
+    }).addTo(map);
 
     return () => {
-      mapInstance.current?.remove();
+      map.remove();
       mapInstance.current = null;
+      alertMarkers.current = {};
+      volunteerMarkers.current = {};
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    connectSocket();
-    socket.emit("admin-online");
+    const map = mapInstance.current;
+    if (!map) return;
+    const activeIds = new Set(alerts.map((alert) => alert.emergencyId));
+    for (const [id, marker] of Object.entries(alertMarkers.current)) {
+      if (activeIds.has(id)) continue;
+      marker.remove();
+      delete alertMarkers.current[id];
+    }
+    for (const alert of alerts) {
+      const existing = alertMarkers.current[alert.emergencyId];
+      const marker = existing || L.marker([alert.lat, alert.lon], { icon: alertIcon }).addTo(map);
+      marker.setLatLng([alert.lat, alert.lon]);
+      marker.bindPopup(`🚨 Alert — ${alert.notified} notified`);
+      alertMarkers.current[alert.emergencyId] = marker;
+      if (!existing) map.setView([alert.lat, alert.lon], 13);
+    }
+  }, [alerts]);
 
-    socket.on("admin-new-alert", (data) => {
-      const id = Date.now();
-      dispatch(addAlert({ ...data, id }));
-      if (mapInstance.current) {
-        const marker = L.marker([data.lat, data.lon], { icon: alertIcon })
-          .addTo(mapInstance.current)
-          .bindPopup(`🚨 Alert — ${data.notified} notified`);
-        alertMarkers.current[id] = marker;
-        mapInstance.current.setView([data.lat, data.lon], 13);
+  useEffect(() => {
+    const map = mapInstance.current;
+    if (!map) return;
+    const onlineIds = new Set(onlineVolunteers.map((volunteer) => volunteer.socketId));
+    for (const [id, marker] of Object.entries(volunteerMarkers.current)) {
+      if (onlineIds.has(id)) continue;
+      marker.remove();
+      delete volunteerMarkers.current[id];
+    }
+    for (const volunteer of onlineVolunteers) {
+      const { lat, lon, socketId } = volunteer;
+      const marker = volunteerMarkers.current[socketId] || L.circleMarker([lat, lon], { radius: 8 }).addTo(map);
+      marker.setLatLng([lat, lon]);
+      marker.setStyle({ color: volunteer.isBusy ? "#f59e0b" : "#22c55e" });
+      marker.bindPopup(volunteerPopup(volunteer.name));
+      volunteerMarkers.current[socketId] = marker;
+    }
+  }, [onlineVolunteers]);
+
+  useEffect(() => {
+    let pending = null;
+    const closed = new Set();
+    const whileSyncing = (apply) => (data) => {
+      if (pending) pending.push(() => apply(data));
+      else apply(data);
+    };
+    const refresh = async () => {
+      const events = [];
+      pending = events;
+      setConnectionState("syncing");
+      try {
+        const result = await requestSocket("sync-admin");
+        if (pending !== events) return;
+        if (!result.success) throw new Error(result.message);
+        dispatch(setAdminSnapshot({
+          incidents: result.incidents
+            .filter((item) => !closed.has(item.emergencyId))
+            .map((item) => ({ ...item, id: item.emergencyId })),
+          volunteers: result.volunteers,
+        }));
+        setConnectionState("live");
+      } catch {
+        if (pending === events) setConnectionState("stale");
+      } finally {
+        if (pending === events) {
+          pending = null;
+          events.forEach((apply) => apply());
+        }
       }
-    });
+    };
 
-    socket.on("sos-severity-update", (data) => {
-      dispatch(
-        setLiveAI({
-          text: data.text,
-          emotion: data.emotion,
-          intensity: data.intensity,
-          severity: data.severity,
-          keyword_triggered: data.keyword_triggered,
-        })
-      );
-      if (data.victimSocketId) {
-        dispatch(
-          setAlertSeverity({
-            victimSocketId: data.victimSocketId,
-            severity: data.severity,
-            emotion: data.emotion,
-            intensity: data.intensity,
-            keyword_triggered: data.keyword_triggered,
-          })
-        );
-      }
-    });
-
-    socket.on("admin-emergency-ended", () => {
-      dispatch(clearIncident());
-      Object.values(alertMarkers.current).forEach((m) => mapInstance.current?.removeLayer(m));
-      alertMarkers.current = {};
-    });
-
-    socket.on("admin-volunteer-online", (data) => {
-      dispatch(addOnlineVolunteer(data));
-      if (mapInstance.current && data.lat && data.lon && !volunteerMarkers.current[data.socketId]) {
-        const marker = L.circleMarker([data.lat, data.lon], { color: "#22c55e", radius: 8 })
-          .addTo(mapInstance.current)
-          .bindPopup(data.name);
-        volunteerMarkers.current[data.socketId] = marker;
-      }
-    });
-
-    socket.on("admin-volunteer-offline", (data) => {
-      dispatch(removeOnlineVolunteer(data.socketId));
-      const marker = volunteerMarkers.current[data.socketId];
-      if (marker) {
-        mapInstance.current?.removeLayer(marker);
-        delete volunteerMarkers.current[data.socketId];
-      }
-    });
+    const onAlert = (data) => {
+      if (closed.has(data.emergencyId)) return;
+      dispatch(addAlert({ ...data, id: data.emergencyId }));
+    };
+    const events = {
+      "admin-new-alert": whileSyncing(onAlert),
+      "admin-incident-updated": whileSyncing(onAlert),
+      "sos-severity-update": whileSyncing((data) => {
+        if (closed.has(data.emergencyId)) return;
+        dispatch(setLiveAI(data));
+        dispatch(setAlertSeverity(data));
+      }),
+      "admin-emergency-ended": whileSyncing(({ emergencyId }) => {
+        closed.add(emergencyId);
+        dispatch(clearIncident(emergencyId));
+      }),
+      "admin-volunteer-online": whileSyncing((data) => dispatch(addOnlineVolunteer(data))),
+      "admin-volunteer-offline": whileSyncing(({ socketId }) => dispatch(removeOnlineVolunteer(socketId))),
+    };
+    const disconnected = () => {
+      pending = null;
+      setConnectionState("stale");
+    };
+    for (const [event, listen] of Object.entries(events)) socket.on(event, listen);
+    socket.on("connect", refresh);
+    socket.on("disconnect", disconnected);
+    socket.on("connect_error", disconnected);
+    if (socket.connected) refresh();
+    else connectSocket();
 
     return () => {
-      socket.off("admin-new-alert");
-      socket.off("sos-severity-update");
-      socket.off("admin-emergency-ended");
-      socket.off("admin-volunteer-online");
-      socket.off("admin-volunteer-offline");
+      pending = null;
+      for (const [event, listen] of Object.entries(events)) socket.off(event, listen);
+      socket.off("connect", refresh);
+      socket.off("disconnect", disconnected);
+      socket.off("connect_error", disconnected);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [dispatch]);
 
   useEffect(() => {
     const loadUsers = async () => {
@@ -172,14 +199,17 @@ export default function AdminDashboard() {
 
   const handleRoleChange = async (userId, newRole) => {
     try {
-      await apiFetch(`/api/auth/users/${userId}/role`, {
+      const response = await apiFetch(`/api/auth/users/${userId}/role`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ role: newRole }),
       });
-      setUsers((prev) => prev.map((u) => (u._id === userId ? { ...u, role: newRole } : u)));
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.message || "Role update failed");
+      setUsers((prev) => prev.map((u) => (u._id === userId ? result.user : u)));
     } catch (err) {
       console.warn("Role update failed:", err);
+      alert(err.message);
     }
   };
 
@@ -208,8 +238,8 @@ export default function AdminDashboard() {
   };
 
   const getAlertSeverity = (alert) => {
-    if (alert.victimSocketId && alertSeverities[alert.victimSocketId]) {
-      return alertSeverities[alert.victimSocketId];
+    if (alert.emergencyId && alertSeverities[alert.emergencyId]) {
+      return alertSeverities[alert.emergencyId];
     }
     return liveAI;
   };
@@ -239,7 +269,7 @@ export default function AdminDashboard() {
                 alerts.length > 0 ? "admin-live-dot--active" : ""
               }`}
             ></span>
-            <span>{alerts.length > 0 ? "ACTIVE INCIDENT TRANSMITTING" : "ALL SYSTEMS NOMINAL"}</span>
+            <span>{connectionState === "live" ? (alerts.length > 0 ? "ACTIVE INCIDENT TRANSMITTING" : "ALL SYSTEMS NOMINAL") : "LIVE STATUS UNAVAILABLE"}</span>
           </div>
         </div>
       </div>

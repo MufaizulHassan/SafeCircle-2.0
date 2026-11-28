@@ -146,6 +146,12 @@ Production version would require:
 
 ---
 
+## Admin setup and integration tests
+
+For the first admin, register the account normally and verify its ownership through your deployment process. From the `server` directory, run `npm run admin:grant -- <account-email>` with the intended database configured, then sign in again. Existing admins can still assign roles in the dashboard.
+
+Run `npm test` from the `server` directory with `TEST_MONGO_URI` pointing to a disposable local MongoDB instance. The tests use a temporary database and clean it up.
+
 ## ✨ Author
 
 Built with ❤️ as a **real-world safety system** project.

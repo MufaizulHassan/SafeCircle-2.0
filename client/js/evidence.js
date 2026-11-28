@@ -6,10 +6,16 @@ let db;
 // ===== OPEN INDEXEDDB =====
 function openDB() {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open("SafeCircleEvidenceDB", 1);
+    const req = indexedDB.open("SafeCircleEvidenceDB", 2);
 
     req.onupgradeneeded = (e) => {
-      e.target.result.createObjectStore("videos", { autoIncrement: true });
+      const database = e.target.result;
+      if (!database.objectStoreNames.contains("videos")) {
+        database.createObjectStore("videos", { autoIncrement: true });
+      }
+      if (!database.objectStoreNames.contains("recordings")) {
+        database.createObjectStore("recordings", { keyPath: "id", autoIncrement: true });
+      }
     };
 
     req.onsuccess = (e) => resolve(e.target.result);

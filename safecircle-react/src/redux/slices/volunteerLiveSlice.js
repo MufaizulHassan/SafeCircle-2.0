@@ -1,4 +1,5 @@
 import { createSlice } from "@reduxjs/toolkit";
+import { logout } from "./authSlice.js";
 
 // This slice holds everything that used to live in VolunteerDashboard's
 // useState. Redux state lives outside the React component tree, so
@@ -7,6 +8,7 @@ import { createSlice } from "@reduxjs/toolkit";
 // come back.
 const initialState = {
   isOnline: false,
+  onlinePreference: null,
   volunteerName: "",
   activityLog: [],
   liveAlerts: [],
@@ -25,6 +27,9 @@ const volunteerLiveSlice = createSlice({
     setOnline(state, action) {
       state.isOnline = action.payload;
     },
+    setOnlinePreference(state, action) {
+      state.onlinePreference = action.payload;
+    },
     setVolunteerName(state, action) {
       state.volunteerName = action.payload;
     },
@@ -33,10 +38,18 @@ const volunteerLiveSlice = createSlice({
     },
     addLiveAlert(state, action) {
       const incoming = action.payload;
-      if (incoming.emergencyId && state.liveAlerts.some((a) => a.emergencyId === incoming.emergencyId)) {
-        return;
+      const index = state.liveAlerts.findIndex((alert) => alert.emergencyId === incoming.emergencyId);
+      if (index < 0) state.liveAlerts.unshift(incoming);
+      else state.liveAlerts[index] = incoming;
+    },
+    replaceLiveAlerts(state, action) {
+      state.liveAlerts = action.payload;
+      const visible = new Set(state.liveAlerts.map((alert) => alert.emergencyId));
+      if (state.activeMission) visible.add(state.activeMission.emergencyId);
+      for (const id of Object.keys(state.alertSeverities)) {
+        if (!visible.has(id)) delete state.alertSeverities[id];
       }
-      state.liveAlerts.unshift(incoming);
+      if (state.liveAI && !visible.has(state.liveAI.emergencyId)) state.liveAI = null;
     },
     removeLiveAlert(state, action) {
       state.liveAlerts = state.liveAlerts.filter((a) => a.id !== action.payload);
@@ -48,27 +61,34 @@ const volunteerLiveSlice = createSlice({
       state.liveAI = action.payload;
     },
     setAlertSeverity(state, action) {
-      const { victimSocketId, ...severity } = action.payload;
-      state.alertSeverities[victimSocketId] = severity;
+      const { emergencyId, ...severity } = action.payload;
+      if (emergencyId) state.alertSeverities[emergencyId] = severity;
     },
     setActiveMission(state, action) {
       state.activeMission = action.payload;
     },
-    clearMission(state) {
-      state.liveAlerts = [];
-      state.activeDistance = null;
-      state.liveAI = null;
-      state.alertSeverities = {};
-      state.activeMission = null;
+    clearMission(state, action) {
+      const emergencyId = action.payload;
+      if (!emergencyId) return;
+      state.liveAlerts = state.liveAlerts.filter((alert) => alert.emergencyId !== emergencyId);
+      delete state.alertSeverities[emergencyId];
+      if (state.liveAI?.emergencyId === emergencyId) state.liveAI = null;
+      if (state.activeMission?.emergencyId === emergencyId) {
+        state.activeDistance = null;
+        state.activeMission = null;
+      }
     },
   },
+  extraReducers: (builder) => builder.addCase(logout, () => initialState),
 });
 
 export const {
   setOnline,
+  setOnlinePreference,
   setVolunteerName,
   addActivityLog,
   addLiveAlert,
+  replaceLiveAlerts,
   removeLiveAlert,
   setActiveDistance,
   setLiveAI,

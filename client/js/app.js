@@ -117,6 +117,7 @@ let realResponders = [];
 let currentEmergencyId = null;
 let locationInterval = null;
 let volunteerMapMarker = null;
+let trackedVolunteerId = null;
 
 // ===== LIVE VICTIM LOCATION SHARING =====
 function startVictimLocationUpdates() {
@@ -131,7 +132,7 @@ function startVictimLocationUpdates() {
       (pos) => {
         userLat = pos.coords.latitude;
         userLon = pos.coords.longitude;
-        socket.emit("victim-location-update", {
+        socket.volatile.emit("victim-location-update", {
           emergencyId: currentEmergencyId,
           lat: userLat,
           lon: userLon
@@ -156,7 +157,6 @@ let recordedChunks = [];
 let emergencyRecording = false;
 
 // ===== CONSTANTS =====
-const EMERGENCY_STOP_PASSWORD = "1234";
 let ANIMATION_INTERVAL = 40;
 let STEP_SIZE = 1;
 
@@ -185,7 +185,11 @@ const socket = io({
 });
 
 socket.on("connect", () => {
-  console.log("🔗 Connected to SafeCircle server:", socket.id);
+  socket.timeout(8000).emit("sync-emergency", {}, (error, result) => {
+    if (error || !result?.success) return;
+    if (result.incident) setActiveEmergency(result.incident);
+    else if (currentEmergencyId) finishEmergency({ emergencyId: currentEmergencyId });
+  });
 });
 
 socket.on("connect_error", (err) => {
@@ -193,26 +197,44 @@ socket.on("connect_error", (err) => {
 });
 
 socket.on("alert-confirmed", (data) => {
-  currentEmergencyId = data.emergencyId || null;
+  setActiveEmergency(data);
   addSystemEvent(`✅ Alert sent to ${data.notified} volunteer(s) nearby`);
-  if (currentEmergencyId) {
-    startVictimLocationUpdates();
-  }
 });
 
-socket.on("existing-emergency-restored", (data) => {
-  currentEmergencyId = data.emergencyId || null;
+function setActiveEmergency(data) {
+  if (currentEmergencyId === data.emergencyId) return;
+  currentEmergencyId = data.emergencyId;
   emergencyActive = true;
+  const alertButton = document.getElementById("alertButton");
+  if (alertButton) alertButton.disabled = true;
   const fsBox = document.getElementById("forceStopBox");
   if (fsBox) fsBox.style.display = "block";
-  addSystemEvent("⚠️ Active emergency restored — session synced");
-  if (currentEmergencyId) {
-    startVictimLocationUpdates();
+  startVictimLocationUpdates();
+}
+
+socket.on("existing-emergency-restored", setActiveEmergency);
+socket.on("owner-incident-started", setActiveEmergency);
+
+socket.on("incident-responders", ({ emergencyId, responders }) => {
+  if (currentEmergencyId !== emergencyId || !map) return;
+  const tracked = responders.find((responder) => responder.volunteerUserId === trackedVolunteerId) || responders[0];
+  trackedVolunteerId = tracked?.volunteerUserId || null;
+  if (!tracked) {
+    volunteerMapMarker?.remove();
+    volunteerMapMarker = null;
+    return;
+  }
+  if (!volunteerMapMarker) {
+    volunteerMapMarker = L.marker([tracked.lat, tracked.lon], { icon: volunteerIcon })
+      .addTo(map)
+      .bindPopup("🙋 Volunteer Location");
+  } else {
+    volunteerMapMarker.setLatLng([tracked.lat, tracked.lon]);
   }
 });
 
 socket.on("volunteer-location-update", (data) => {
-  if (!map) return;
+  if (!map || data.emergencyId !== currentEmergencyId || data.volunteerUserId !== trackedVolunteerId) return;
   if (!volunteerMapMarker) {
     volunteerMapMarker = L.marker([data.lat, data.lon], { icon: volunteerIcon })
       .addTo(map)
@@ -222,10 +244,15 @@ socket.on("volunteer-location-update", (data) => {
   }
 });
 
-socket.on("emergency-stopped", (data) => {
+function finishEmergency(data) {
+  if (data.emergencyId !== currentEmergencyId) return;
   emergencyActive = false;
+  if (mediaRecorder?.state === "recording") mediaRecorder.stop();
+  emergencyRecording = false;
   stopVictimLocationUpdates();
   currentEmergencyId = null;
+  trackedVolunteerId = null;
+  realResponders = [];
   if (volunteerMapMarker && map) {
     map.removeLayer(volunteerMapMarker);
     volunteerMapMarker = null;
@@ -234,10 +261,15 @@ socket.on("emergency-stopped", (data) => {
   animationTimers = [];
   const fsBox = document.getElementById("forceStopBox");
   if (fsBox) fsBox.style.display = "none";
+  const alertButton = document.getElementById("alertButton");
+  if (alertButton) alertButton.disabled = false;
   addSystemEvent("✅ Emergency has been stopped");
-});
+}
+
+socket.on("emergency-stopped", finishEmergency);
 
 socket.on("volunteer-accepted", (data) => {
+  if (currentEmergencyId !== data.emergencyId) return;
   if (realResponders.length === 0) {
     document.getElementById("volunteerList").innerHTML = "";
     addSystemEvent("🔄 Switching to real volunteer response");
@@ -255,23 +287,23 @@ socket.on("volunteer-accepted", (data) => {
   const row = document.createElement("div");
   row.className = "vol-row";
   row.style.border = "1px solid rgba(34, 197, 94, 0.5)";
-  row.id = `real-vol-${data.volunteerName}`;
   row.innerHTML = `
-    <span class="vol-name" style="color:#4ade80;">
-      ✅ ${data.volunteerName} (REAL · responding)
-    </span>
-    <span class="vol-distance" id="real-dist-${data.volunteerName}">
+    <span class="vol-name" style="color:#4ade80;"></span>
+    <span class="vol-distance">
       ${dist.toFixed(2)} km · ETA ${eta} min
     </span>
   `;
+  row.querySelector(".vol-name").textContent = `✅ ${data.volunteerName} (responding)`;
   list.prepend(row);
 
+  const popup = document.createElement("span");
+  popup.textContent = `🙋 ${data.volunteerName} is coming!`;
   const marker = L.marker([data.lat, data.lon], { icon: volunteerIcon })
     .addTo(map)
-    .bindPopup(`🙋 ${data.volunteerName} is coming!`)
+    .bindPopup(popup)
     .openPopup();
 
-  const distEl = document.getElementById(`real-dist-${data.volunteerName}`);
+  const distEl = row.querySelector(".vol-distance");
   distEl.dataset.eta = eta;
 
   getRoute(data.lat, data.lon, userLat, userLon).then((route) => {
@@ -543,12 +575,18 @@ function animateVolunteer(vol, marker, route, distEl) {
    EMERGENCY RECORDING (FIXED)
 ----------------------------------------------------- */
 async function startEmergencyRecording() {
+  const emergencyId = currentEmergencyId;
+  let stream;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
+    stream = await navigator.mediaDevices.getUserMedia({
       video: true,
       audio: true,
     });
 
+    if (!emergencyId || emergencyId !== currentEmergencyId) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
     mediaRecorder = new MediaRecorder(stream);
     recordedChunks = [];
     saveRecordingToIndexedDB._called = false; // reset guard for new recording
@@ -557,15 +595,11 @@ async function startEmergencyRecording() {
       if (e.data.size > 0) {
         recordedChunks.push(e.data);
       }
-      // final chunk arrives here BEFORE onstop fires
-      // so we save from here once recorder is inactive
-      if (mediaRecorder.state === "inactive") {
-        saveRecordingToIndexedDB();
-      }
     };
 
     mediaRecorder.onstop = () => {
-      // intentionally empty — saving handled in ondataavailable
+      stream.getTracks().forEach((track) => track.stop());
+      saveRecordingToIndexedDB();
     };
 
     mediaRecorder.start(1000);
@@ -573,6 +607,7 @@ async function startEmergencyRecording() {
 
     addSystemEvent("📹 Emergency recording started");
   } catch {
+    stream?.getTracks().forEach((track) => track.stop());
     addSystemEvent("❌ Camera/Mic permission denied");
   }
 }
@@ -581,31 +616,24 @@ async function startEmergencyRecording() {
    INDEXED DB STORAGE (FIXED)
 ----------------------------------------------------- */
 
-function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => resolve(reader.result.split(",")[1]);
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
-}
-
-async function uploadEvidenceToServer(blob, lat, lon, time) {
+async function uploadEvidenceToServer(blob, lat, lon) {
   try {
-    const videoBase64 = await blobToBase64(blob);
+    const body = new FormData();
+    const extension = blob.type.startsWith("video/mp4") ? "mp4" : "webm";
+    body.append("video", blob, `evidence_${Date.now()}.${extension}`);
+    if (Number.isFinite(lat)) body.append("lat", lat);
+    if (Number.isFinite(lon)) body.append("lon", lon);
     const scToken = localStorage.getItem("sc_token");
-    await fetch("/api/evidence", {
+    const response = await fetch("/api/evidence", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(scToken ? { Authorization: `Bearer ${scToken}` } : {}),
-      },
-      body: JSON.stringify({ videoBase64, lat, lon, time }),
+      headers: scToken ? { Authorization: `Bearer ${scToken}` } : {},
+      body,
     });
+    if (!response.ok) throw new Error(`Upload failed (${response.status})`);
     addSystemEvent("☁️ Evidence synced to server");
   } catch (err) {
-    console.warn("Evidence sync failed — kept locally only:", err);
-    addSystemEvent("⚠️ Evidence saved locally only (server sync failed)");
+    console.warn("Evidence sync failed:", err);
+    addSystemEvent("⚠️ Server upload failed. Check the local evidence viewer.");
   }
 }
 
@@ -625,12 +653,17 @@ function saveRecordingToIndexedDB() {
   console.log("Chunks:", recordedChunks.length);
   console.log("saveRecordingToIndexedDB CALLED");
 
-  const blob = new Blob(recordedChunks, { type: "video/webm" });
-  uploadEvidenceToServer(blob, userLat, userLon, new Date().toISOString());
-  const request = indexedDB.open("SafeCircleEvidenceDB", 1);
+  const blob = new Blob(recordedChunks, { type: recordedChunks[0].type || "video/webm" });
+  uploadEvidenceToServer(blob, userLat, userLon);
+  const request = indexedDB.open("SafeCircleEvidenceDB", 2);
 
   request.onupgradeneeded = (e) => {
-    e.target.result.createObjectStore("videos", { autoIncrement: true });
+    if (!e.target.result.objectStoreNames.contains("videos")) {
+      e.target.result.createObjectStore("videos", { autoIncrement: true });
+    }
+    if (!e.target.result.objectStoreNames.contains("recordings")) {
+      e.target.result.createObjectStore("recordings", { keyPath: "id", autoIncrement: true });
+    }
   };
 
   request.onsuccess = (e) => {
@@ -641,10 +674,12 @@ function saveRecordingToIndexedDB() {
       video: blob,
     });
     tx.oncomplete = () => {
-      addSystemEvent("🔒 Evidence saved securely");
+      db.close();
+      addSystemEvent("Evidence saved on this device");
       console.log("Video saved to IndexedDB ✔");
     };
     tx.onerror = (err) => {
+      db.close();
       addSystemEvent("❌ Failed to save evidence");
       console.error("IndexedDB transaction error:", err);
     };
@@ -727,38 +762,32 @@ document.addEventListener("DOMContentLoaded", () => {
   // });
 
   alertBtn.addEventListener("click", async () => {
-
-    startEmergencyRecording();
-    document.getElementById("forceStopBox").style.display = "block";
-    addSystemEvent("Getting your realtime GPS…");
+    if (!localStorage.getItem("sc_token")) {
+      statusText.textContent = "Sign in before sending an emergency alert.";
+      return;
+    }
+    alertBtn.disabled = true;
     statusText.textContent = "Acquiring GPS…";
-
-    await new Promise((resolve) => {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          userLat = pos.coords.latitude;
-          userLon = pos.coords.longitude;
-          map.setView([userLat, userLon], 14);
-          L.marker([userLat, userLon], { icon: userIcon })
-            .addTo(map)
-            .bindPopup("🚨 YOU NEED HELP");
-          resolve();
-        },
-        () => {
-          userLat = 28.61;
-          userLon = 77.20;
-          resolve();
-        }
-      );
-    });
-
-    // EMIT SOS TO SERVER
-    socket.emit("sos-alert", {
-      lat: userLat,
-      lon: userLon,
-      time: new Date().toISOString()
-    });
-    addSystemEvent("🚨 SOS alert broadcasted to nearby volunteers");
+    try {
+      const location = await getUserLocation();
+      userLat = location.lat;
+      userLon = location.lon;
+      map.setView([userLat, userLon], 14);
+      L.marker([userLat, userLon], { icon: userIcon }).addTo(map).bindPopup("🚨 YOU NEED HELP");
+      statusText.textContent = "Sending alert…";
+      if (!socket.connected) socket.connect();
+      const result = await socket.timeout(8000).emitWithAck("sos-alert", location);
+      if (!result.success) throw new Error(result.message);
+      setActiveEmergency(result.incident);
+      startEmergencyRecording();
+      statusText.textContent = "Emergency alert confirmed.";
+    } catch (error) {
+      if (!emergencyActive) {
+        alertBtn.disabled = false;
+        statusText.textContent = typeof error === "string" ? error : "SOS could not be confirmed. Check your connection and retry.";
+      }
+      return;
+    }
 
     let nearest = await findNearestVolunteers(userLat, userLon, 5);
     volunteerList.innerHTML = "";
@@ -767,7 +796,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const eta = calculateETA(vol.distance, vol.mode);
       volunteerList.innerHTML += `
         <div class="vol-row">
-          <span class="vol-name">${vol.name} (${vol.mode})</span>
+          <span class="vol-name">${vol.name} (${vol.mode} · demo)</span>
           <span class="vol-distance" id="dist-${vol.id}">
             ${vol.distance.toFixed(2)} km · ETA ${eta} min
           </span>
@@ -783,60 +812,35 @@ document.addEventListener("DOMContentLoaded", () => {
       animateVolunteer(vol, marker, route, el);
     });
 
-    statusText.textContent = "Emergency alert sent.";
-    emergencyActive = true;
+
+
     });
 });
 
 // ---------------- FORCE STOP LOGIC ----------------
 document.addEventListener("DOMContentLoaded", () => {
   const forceStopBtn = document.getElementById("forceStopBtn");
-  const forceStopBox = document.getElementById("forceStopBox");
-
   if (!forceStopBtn) return;
 
-  forceStopBtn.addEventListener("click", () => {
-    const pass = prompt("Enter emergency stop password:");
-
-    if (pass !== EMERGENCY_STOP_PASSWORD) {
-      alert("❌ Incorrect password. Recording continues.");
-      return;
+  forceStopBtn.addEventListener("click", async () => {
+    const emergencyId = currentEmergencyId;
+    if (!emergencyId) return;
+    const password = prompt("Enter your account password to stop the alert:");
+    if (!password) return;
+    forceStopBtn.disabled = true;
+    try {
+      const response = await fetch(`/api/system/emergency/${emergencyId}/end`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${localStorage.getItem("sc_token")}` },
+        body: JSON.stringify({ password }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.message);
+      finishEmergency({ emergencyId });
+    } catch (error) {
+      alert(error.message || "Could not end the emergency. Please try again.");
+    } finally {
+      forceStopBtn.disabled = false;
     }
-
-    if (mediaRecorder && emergencyRecording) {
-      try {
-        mediaRecorder.stop();
-      } catch (e) {
-        console.warn("MediaRecorder stop error:", e);
-      }
-      emergencyRecording = false;
-    }
-
-    emergencyActive = false;
-    stopVictimLocationUpdates();
-
-    // stop all volunteer animations
-    animationTimers.forEach(timer => clearInterval(timer));
-    animationTimers = [];
-
-    const endingEmergencyId = currentEmergencyId;
-    currentEmergencyId = null;
-
-    if (volunteerMapMarker && map) {
-      map.removeLayer(volunteerMapMarker);
-      volunteerMapMarker = null;
-    }
-
-    // emit to server — tell volunteers emergency is over
-    socket.emit("emergency-ended", {
-      emergencyId: endingEmergencyId,
-      lat: userLat,
-      lon: userLon,
-      time: new Date().toISOString()
-    });
-
-    addSystemEvent("🛑 Emergency force-stopped");
-    addSystemEvent("✅ Volunteers have been notified — emergency ended");
-    document.getElementById("forceStopBox").style.display = "none";
   });
 });

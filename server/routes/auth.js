@@ -18,6 +18,7 @@ const otpLimiter = rateLimit({
 const express = require("express");
 const router = express.Router();
 const bcrypt = require("bcryptjs");
+const { randomInt } = require("node:crypto");
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 // Fix 1B: Import MongoDB-backed OTP model (replaces in-memory otpStore = {})
@@ -35,17 +36,6 @@ const transporter = nodemailer.createTransport({
     pass: process.env.GMAIL_APP_PASSWORD,
   },
 });
-
-// If a signup email matches ADMIN_EMAILS (comma-separated in .env),
-// that account is created as an admin automatically. This solves the
-// "how does the very first admin get created" bootstrap problem.
-function getInitialRole(email) {
-  const adminEmails = (process.env.ADMIN_EMAILS || "")
-    .split(",")
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  return adminEmails.includes(email.toLowerCase()) ? "admin" : "user";
-}
 
 // ===== SIGNUP =====
 router.post("/signup", authLimiter, validate(signupSchema), async (req, res) => {
@@ -66,7 +56,6 @@ router.post("/signup", authLimiter, validate(signupSchema), async (req, res) => 
       phone,
       password: hashedPassword,
       trustedContacts: trustedContacts || [],
-      role: getInitialRole(email),
     });
 
     await user.save();
@@ -88,6 +77,7 @@ router.post("/signup", authLimiter, validate(signupSchema), async (req, res) => 
         email: user.email,
         phone: user.phone,
         role: user.role,
+        volunteerStatus: user.volunteerStatus,
       },
     });
   } catch (err) {
@@ -128,7 +118,7 @@ router.post("/login", authLimiter, validate(loginSchema), async (req, res) => {
         email: user.email,
         phone: user.phone,
         role: user.role,
-        // volunteerStatus: user.volunteerStatus,
+        volunteerStatus: user.volunteerStatus,
       },
     });
   } catch (err) {
@@ -150,7 +140,7 @@ router.put("/update-profile", protect, validate(updateProfileSchema), async (req
     const updatedUser = await User.findByIdAndUpdate(
       req.user._id,
       { name, phone, trustedContacts: trustedContacts || [] },
-      { new: true }
+      { returnDocument: "after" }
     ).select("-password");
 
     // Fix 1A: Added role to JWT payload on profile update too
@@ -170,6 +160,7 @@ router.put("/update-profile", protect, validate(updateProfileSchema), async (req
         email: updatedUser.email,
         phone: updatedUser.phone,
         role: updatedUser.role,
+        volunteerStatus: updatedUser.volunteerStatus,
         trustedContacts: updatedUser.trustedContacts,
       },
     });
@@ -223,14 +214,15 @@ router.put("/users/:id/role", protect, requireRole("admin"), async (req, res) =>
 
     const updated = await User.findByIdAndUpdate(
       req.params.id,
-      { role },
-      { new: true }
+      { role, volunteerStatus: role === "user" ? "none" : "approved" },
+      { returnDocument: "after" }
     ).select("-password");
 
     if (!updated) {
       return res.status(404).json({ success: false, message: "User not found" });
     }
 
+    req.app.get("io")?.in(`user:${updated.id}`).disconnectSockets(true);
     res.json({ success: true, user: updated });
   } catch (err) {
     console.error("Update role error:", err);
@@ -296,15 +288,15 @@ router.post("/verify-password", protect, authLimiter, async (req, res) => {
 // });
 
 router.post("/send-volunteer-otp", protect, otpLimiter, async (req, res) => {
-  const { email } = req.body;
-  if (!email) return res.status(400).json({ success: false, message: "Email required" });
-
-  const crypto = require('crypto');
-  const otp = crypto.randomInt(100000, 1000000).toString();
+  const { email } = req.body || {};
+  if (typeof email !== "string" || email.trim().toLowerCase() !== req.user.email) {
+    return res.status(400).json({ success: false, message: "Use your account email to verify your application." });
+  }
+  const otp = randomInt(100000, 1000000).toString();
 
   // Fix 1B: Save OTP to MongoDB (TTL 10 min) instead of in-memory otpStore
   try {
-    await Otp.saveOtp(email, otp);
+    await Otp.saveOtp(req.user.email, otp);
   } catch (err) {
     console.error("OTP save error:", err);
     return res.status(500).json({ success: false, message: "Failed to generate OTP" });
@@ -313,15 +305,14 @@ router.post("/send-volunteer-otp", protect, otpLimiter, async (req, res) => {
   try {
     await transporter.sendMail({
       from: `"SafeCircle" <${process.env.GMAIL_USER}>`,
-      to: email,
+      to: req.user.email,
       subject: "Your SafeCircle Volunteer Verification Code",
       html: `<p>Your OTP for volunteer registration is:</p><h2>${otp}</h2><p>This code expires in 10 minutes.</p>`,
     });
     res.json({ success: true, message: "OTP sent to your email — check inbox" });
   } catch (err) {
     console.error("Email send error:", err);
-    console.log(`📩 [FALLBACK] OTP for ${email}: ${otp}`);
-    res.json({ success: true, message: "Email failed — check server console for OTP (fallback)" });
+    res.status(502).json({ success: false, message: "Could not send the verification email. Please try again." });
   }
 });
 
@@ -330,14 +321,14 @@ router.post("/send-volunteer-otp", protect, otpLimiter, async (req, res) => {
 // ===== VERIFY VOLUNTEER OTP =====
 // Fix 1B: Uses MongoDB Otp model — survives server restarts on Render free tier
 router.post("/verify-volunteer-otp", protect, otpLimiter, async (req, res) => {
-  const { email, otp } = req.body;
+  const { email, otp } = req.body || {};
 
-  if (!email || !otp) {
-    return res.status(400).json({ success: false, message: "Email and OTP required" });
+  if (typeof email !== "string" || email.trim().toLowerCase() !== req.user.email || typeof otp !== "string" || !/^\d{6}$/.test(otp)) {
+    return res.status(400).json({ success: false, message: "Enter the six-digit code for your account email." });
   }
 
   try {
-    const valid = await Otp.verifyOtp(email, otp);
+    const valid = await Otp.verifyOtp(req.user.email, otp);
     res.json({ success: true, valid, message: valid ? "OTP verified" : "OTP expired or incorrect" });
   } catch (err) {
     console.error("OTP verify error:", err);
@@ -348,10 +339,19 @@ router.post("/verify-volunteer-otp", protect, otpLimiter, async (req, res) => {
 // ===== APPLY TO BECOME A VOLUNTEER (full form) =====
 router.post("/apply-volunteer", protect, async (req, res) => {
   try {
+    if (req.user.volunteerStatus === "pending") {
+      return res.json({ success: true, volunteerStatus: "pending" });
+    }
+    if (req.user.role !== "user") {
+      return res.status(409).json({ success: false, message: "This account already has responder access." });
+    }
+    if (!await Otp.hasVerifiedEmail(req.user.email)) {
+      return res.status(403).json({ success: false, message: "Verify your account email before applying." });
+    }
     const {
       fullName, city, age, availability, transport, languages, note,
       emergencyContactName, emergencyContactPhone, idProof,
-    } = req.body;
+    } = req.body || {};
 
     req.user.volunteerStatus = "pending";
     req.user.volunteerApplication = {

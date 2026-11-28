@@ -24,12 +24,13 @@ function startVolunteerLocationUpdates(emergencyId) {
       locationInterval = null;
       return;
     }
+    if (!socket.connected) return;
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         volLat = pos.coords.latitude;
         volLon = pos.coords.longitude;
         if (volunteerMarker) volunteerMarker.setLatLng([volLat, volLon]);
-        socket.emit("volunteer-location-update", {
+        socket.volatile.emit("volunteer-location-update", {
           emergencyId: activeEmergencyId,
           lat: volLat,
           lon: volLon
@@ -105,7 +106,7 @@ function initDashMap(lat, lon) {
 }
 
 // ===== SHOW ALERT ON MAP =====
-function showAlertOnMap(lat, lon, distance) {
+function showAlertOnMap(lat, lon, distance, emergencyId) {
   if (!dashMap) return;
 
   const marker = L.marker([lat, lon], { icon: alertIcon })
@@ -113,7 +114,7 @@ function showAlertOnMap(lat, lon, distance) {
     .bindPopup(`🚨 Person needs help — ${distance} km away`)
     .openPopup();
 
-  alertMarkers.push(marker);
+  alertMarkers.push({ marker, emergencyId });
   dashMap.setView([lat, lon], 14);
 }
 
@@ -122,12 +123,12 @@ function showAlertCard(data) {
   const feed = document.getElementById("alertFeed");
   if (!feed) return;
 
-  // clear no-alerts message
-  feed.innerHTML = "";
+  if ([...feed.querySelectorAll(".alert-card")].some((card) => card.dataset.emergencyId === data.emergencyId)) return;
+  feed.querySelector(".no-alerts")?.remove();
 
   const card = document.createElement("div");
   card.className = "alert-card";
-  const cardId = "alert-" + Date.now();
+  const cardId = "alert-" + data.emergencyId;
   card.id = cardId;
   card.dataset.emergencyId = data.emergencyId || "";
 
@@ -149,22 +150,21 @@ function showAlertCard(data) {
 
   // respond button
   const emergencyId = data.emergencyId || null;
-  card.querySelector(`#respondBtn-${cardId}`).addEventListener("click", () => {
-    socket.emit("volunteer-responding", {
-      emergencyId: emergencyId,
-      victimSocketId: data.victimSocketId,
-      volunteerName: volName,
-      lat: volLat,
-      lon: volLon
-    });
-    addLog(`✅ You responded to the alert`, "success");
-    const rBtn = card.querySelector(`#respondBtn-${cardId}`);
-    rBtn.disabled = true;
-    rBtn.textContent = "✅ Responding";
-    card.style.borderColor = "rgba(34, 197, 94, 0.5)";
-
-    if (emergencyId) {
-      startVolunteerLocationUpdates(emergencyId);
+  const respondButton = card.querySelector(`#respondBtn-${cardId}`);
+  respondButton.addEventListener("click", async () => {
+    respondButton.disabled = true;
+    try {
+      const result = await socket.timeout(8000).emitWithAck("volunteer-responding", {
+        emergencyId, lat: volLat, lon: volLon,
+      });
+      if (!result.success) throw new Error(result.message);
+      addLog("✅ You responded to the alert", "success");
+      respondButton.textContent = "✅ Responding";
+      card.style.borderColor = "rgba(34, 197, 94, 0.5)";
+      startVolunteerLocationUpdates(result.mission.emergencyId);
+    } catch (error) {
+      addLog(error.message || "Could not confirm your response.", "warning");
+      respondButton.disabled = false;
     }
   });
 
@@ -200,9 +200,29 @@ function sendBrowserNotification(distance) {
 }
 
 // ===== SOCKET EVENTS =====
+async function registerVolunteer() {
+  const result = await socket.timeout(8000).emitWithAck("volunteer-online", {
+    name: volName, lat: volLat, lon: volLon,
+  });
+  if (!result.success) throw new Error(result.message);
+  const activeAlertIds = new Set(result.alerts.map((alert) => alert.emergencyId));
+  for (const { emergencyId } of alertMarkers.slice()) {
+    if (emergencyId !== result.mission?.emergencyId && !activeAlertIds.has(emergencyId)) removeAlert(emergencyId);
+  }
+  for (const alert of result.alerts) {
+    if (!alertMarkers.some((item) => item.emergencyId === alert.emergencyId)) {
+      showAlertOnMap(alert.lat, alert.lon, alert.distance, alert.emergencyId);
+    }
+    showAlertCard(alert);
+  }
+  if (result.mission) startVolunteerLocationUpdates(result.mission.emergencyId);
+  else stopVolunteerLocationUpdates();
+}
+
 socket.on("connect", () => {
   console.log("🔗 Dashboard connected:", socket.id);
   addLog("Connected to SafeCircle server");
+  if (isOnline) registerVolunteer().catch(() => addLog("Could not restore volunteer status.", "warning"));
 });
 
 socket.on("connect_error", () => {
@@ -215,7 +235,9 @@ socket.on("incoming-alert", (data) => {
   addLog(`🚨 Alert received — ${data.distance} km away`, "warning");
 
   // show on map
-  showAlertOnMap(data.lat, data.lon, data.distance);
+  if (!alertMarkers.some((item) => item.emergencyId === data.emergencyId)) {
+    showAlertOnMap(data.lat, data.lon, data.distance, data.emergencyId);
+  }
 
   // show alert card
   showAlertCard(data);
@@ -227,7 +249,7 @@ socket.on("incoming-alert", (data) => {
 
 // VICTIM LIVE LOCATION RELAY
 socket.on("victim-location-update", (data) => {
-  if (!dashMap) return;
+  if (!dashMap || data.emergencyId !== activeEmergencyId) return;
   if (!victimMapMarker) {
     victimMapMarker = L.marker([data.lat, data.lon], { icon: alertIcon })
       .addTo(dashMap)
@@ -238,35 +260,41 @@ socket.on("victim-location-update", (data) => {
   dashMap.setView([data.lat, data.lon], 14);
 });
 
+function removeAlert(id) {
+  const feed = document.getElementById("alertFeed");
+  for (const card of feed.querySelectorAll(".alert-card")) {
+    if (card.dataset.emergencyId === id) card.remove();
+  }
+  alertMarkers = alertMarkers.filter(({ marker, emergencyId }) => {
+    if (emergencyId !== id) return true;
+    marker.remove();
+    return false;
+  });
+}
+
+socket.on("alert-unavailable", ({ emergencyId }) => removeAlert(emergencyId));
+socket.on("volunteer-mission", ({ emergencyId }) => startVolunteerLocationUpdates(emergencyId));
+socket.on("volunteer-mission-released", ({ emergencyId }) => {
+  if (emergencyId !== activeEmergencyId) return;
+  stopVolunteerLocationUpdates();
+  victimMapMarker?.remove();
+  victimMapMarker = null;
+});
+
 // Emergency ended by user
 socket.on("emergency-stopped", (data) => {
-  console.log("✅ Emergency stopped:", data);
-  stopVolunteerLocationUpdates();
-
-  if (victimMapMarker && dashMap) {
-    dashMap.removeLayer(victimMapMarker);
+  const endedMission = data.emergencyId === activeEmergencyId;
+  if (endedMission) {
+    stopVolunteerLocationUpdates();
+    victimMapMarker?.remove();
     victimMapMarker = null;
   }
-
-  // clear all alert cards
-  const feed = document.getElementById("alertFeed");
-  feed.innerHTML = `
-    <div class="status-entry success" style="padding:14px; border-radius:12px; border: 1px solid rgba(34,197,94,0.4); background: rgba(34,197,94,0.08);">
-      <p style="color:#22c55e; font-weight:600; margin:0;">✅ Emergency Resolved</p>
-      <p style="font-size:0.8rem; color:#9ca3af; margin:4px 0 0;">
-        User ended the emergency at ${new Date(data.time).toLocaleTimeString()}
-      </p>
-    </div>
-  `;
-
-  // clear alert markers from map
-  alertMarkers.forEach(m => dashMap.removeLayer(m));
-  alertMarkers = [];
+  removeAlert(data.emergencyId);
 
   addLog("✅ Emergency ended by user", "success");
 
   // browser notification
-  if (Notification.permission === "granted") {
+  if (endedMission && "Notification" in window && Notification.permission === "granted") {
     new Notification("✅ SafeCircle — Emergency Resolved", {
       body: "The user has ended the emergency. Thank you for being on standby.",
       icon: "icons/marker-icon-green.png"
@@ -293,56 +321,42 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    // get volunteer GPS
+    if (!navigator.geolocation) return addLog("GPS is required to go online.", "warning");
+    goOnlineBtn.disabled = true;
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
+      async (pos) => {
         volLat = pos.coords.latitude;
         volLon = pos.coords.longitude;
 
         // init map
         initDashMap(volLat, volLon);
 
-        // register with server
-        socket.emit("volunteer-online", {
-          name: volName,
-          lat: volLat,
-          lon: volLon
-        });
-
-        isOnline = true;
-        setbadge(true);
-        goOnlineBtn.style.display = "none";
-        goOfflineBtn.style.display = "block";
-        nameInput.disabled = true;
-
-        addLog(`✅ You are now online as "${volName}"`, "success");
+        try {
+          await registerVolunteer();
+          isOnline = true;
+          setbadge(true);
+          goOnlineBtn.style.display = "none";
+          goOfflineBtn.style.display = "block";
+          nameInput.disabled = true;
+          addLog(`✅ You are now online as "${volName}"`, "success");
+        } catch (error) {
+          addLog(error.message || "Could not confirm volunteer status.", "warning");
+        } finally {
+          goOnlineBtn.disabled = false;
+        }
       },
       () => {
-        // fallback to Dwarka if GPS denied
-        volLat = 28.61;
-        volLon = 77.20;
-        initDashMap(volLat, volLon);
-
-        socket.emit("volunteer-online", {
-          name: volName,
-          lat: volLat,
-          lon: volLon
-        });
-
-        isOnline = true;
-        setbadge(true);
-        goOnlineBtn.style.display = "none";
-        goOfflineBtn.style.display = "block";
-        nameInput.disabled = true;
-
-        addLog(`✅ Online as "${volName}" (demo location)`, "success");
-      }
+        goOnlineBtn.disabled = false;
+        addLog("Enable GPS to receive nearby alerts.", "warning");
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
     );
   });
 
   goOfflineBtn.addEventListener("click", () => {
     stopVolunteerLocationUpdates();
     isOnline = false;
+    socket.emit("volunteer-offline");
     setbadge(false);
     goOnlineBtn.style.display = "block";
     goOfflineBtn.style.display = "none";
@@ -350,7 +364,7 @@ document.addEventListener("DOMContentLoaded", () => {
     addLog("🔴 You are now offline", "warning");
 
     // clear alert markers
-    alertMarkers.forEach(m => dashMap.removeLayer(m));
+    alertMarkers.forEach(({ marker }) => marker.remove());
     alertMarkers = [];
 
     document.getElementById("alertFeed").innerHTML =

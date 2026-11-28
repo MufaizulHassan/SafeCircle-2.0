@@ -44,7 +44,7 @@ export default function VolunteerRegister() {
         body: JSON.stringify({ email: form.email }),
       });
       const data = await res.json();
-      setOtpSent(true);
+      setOtpSent(res.ok && data.success);
       setOtpMessage(data.message || "OTP sent to your email");
     } catch {
       setOtpMessage("Could not send OTP — server offline");
@@ -63,7 +63,7 @@ export default function VolunteerRegister() {
         setOtpVerified(true);
         setOtpMessage("✅ Email verified successfully");
       } else {
-        setOtpMessage("❌ Incorrect or expired OTP");
+        setOtpMessage(data.message || "❌ Incorrect or expired OTP");
       }
     } catch {
       setOtpMessage("Could not verify OTP — server offline");
@@ -74,6 +74,7 @@ export default function VolunteerRegister() {
     e.preventDefault();
     setMessage("");
     if (!form.agree) return setMessage("Please agree to the SafeCircle community guidelines");
+    if (!otpVerified) return setMessage("Verify your account email before applying.");
 
     setLoading(true);
     try {
@@ -87,6 +88,10 @@ export default function VolunteerRegister() {
         setStatus("pending");
         setMessage("✅ Application submitted! Admin will review it shortly.");
       } else {
+        if (res.status === 403) {
+          setOtpVerified(false);
+          setOtpSent(false);
+        }
         setMessage(data.message || "Submission failed");
       }
     } catch {
@@ -222,7 +227,7 @@ export default function VolunteerRegister() {
                 name="email"
                 type="email"
                 value={form.email}
-                onChange={handleChange}
+                readOnly
                 placeholder="you@example.com"
                 required
               />

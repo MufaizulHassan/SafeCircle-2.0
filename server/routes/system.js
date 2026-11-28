@@ -1,16 +1,25 @@
 // server/routes/system.js
 const express = require("express");
 const crypto = require("crypto");
+const bcrypt = require("bcryptjs");
+const rateLimit = require("express-rate-limit");
+const mongoose = require("mongoose");
 const router = express.Router();
-const Emergency = require("../models/Emergency");
 const User = require("../models/User");
 const { protect, requireRole } = require("../middleware/auth");
 
 // The real password lives only in .env on the server.
 // Client sends a guess and gets true/false.
 // Uses timing-safe comparison to prevent timing attacks.
-router.post("/verify-stop-password", (req, res) => {
-  const { password } = req.body;
+const stopLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  message: { success: false, message: "Too many attempts. Please try again later." },
+});
+
+router.post("/verify-stop-password", protect, stopLimiter, (req, res) => {
+  const { password } = req.body || {};
   const expected = process.env.EMERGENCY_STOP_PASSWORD || "";
 
   let valid = false;
@@ -23,53 +32,35 @@ router.post("/verify-stop-password", (req, res) => {
     }
   }
 
-  res.json({
+  res.status(valid ? 200 : 403).json({
     success: true,
     valid
   });
 });
 
-// Admin resolve an emergency (MongoDB single source of truth)
-router.patch("/emergency/:id/resolve", protect, requireRole("admin"), async (req, res) => {
-  try {
-    const emergency = await Emergency.findById(req.params.id);
-    if (!emergency) {
-      return res.status(404).json({ success: false, message: "Emergency not found" });
-    }
-    if (emergency.status === "COMPLETED" || emergency.status === "CANCELLED") {
-      return res.json({ success: true, message: "Emergency already resolved" });
-    }
-
-    emergency.status = "COMPLETED";
-    emergency.completedAt = new Date();
-
-    for (const resp of emergency.responders) {
-      if (resp.status === "ACCEPTED") {
-        await User.findByIdAndUpdate(resp.userId, { volunteerAvailability: "AVAILABLE" });
-      }
-    }
-
-    await emergency.save();
-
-    const io = req.app.get("io");
-    if (io) {
-      const now = new Date().toISOString();
-      io.to(`emergency_${emergency._id}`).emit("emergency-stopped", {
-        time: now,
-        emergencyId: emergency._id.toString()
-      });
-      io.to("admins").emit("admin-emergency-ended", {
-        time: now,
-        emergencyId: emergency._id.toString()
-      });
-      io.in(`emergency_${emergency._id}`).socketsLeave(`emergency_${emergency._id}`);
-    }
-
-    res.json({ success: true, message: "Emergency marked as completed" });
-  } catch (err) {
-    console.error("Admin resolve error:", err);
-    res.status(500).json({ success: false, message: "Server error" });
+async function resolve(req, res, ownerId) {
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+    return res.status(400).json({ success: false, message: "Invalid emergency ID" });
   }
+  const completed = await req.app.get("resolveEmergency")(req.params.id, ownerId);
+  if (!completed) return res.status(404).json({ success: false, message: "Emergency not found" });
+  res.json({ success: true, message: "Emergency marked as completed" });
+}
+
+router.post("/emergency/:id/end", protect, stopLimiter, async (req, res) => {
+  const { password } = req.body || {};
+  if (typeof password !== "string" || !password || password.length > 1024) {
+    return res.status(400).json({ success: false, message: "Enter your account password." });
+  }
+  const user = await User.findById(req.user.id).select("password");
+  if (!user || !await bcrypt.compare(password, user.password)) {
+    return res.status(403).json({ success: false, message: "Incorrect password. The emergency stays active." });
+  }
+  return resolve(req, res, req.user.id);
+});
+
+router.patch("/emergency/:id/resolve", protect, requireRole("admin"), async (req, res) => {
+  return resolve(req, res);
 });
 
 module.exports = router;

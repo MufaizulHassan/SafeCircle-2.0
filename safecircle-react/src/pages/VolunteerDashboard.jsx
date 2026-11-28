@@ -29,13 +29,16 @@ const volunteerIcon = L.icon({
   shadowSize: [41, 41],
 });
 
-import { socket, connectSocket } from "../socket";
+import { socket, connectSocket, requestSocket } from "../socket";
+import { store } from "../redux/store";
 import { apiFetch } from "../api/fetch";
 import {
   setOnline,
+  setOnlinePreference,
   setVolunteerName,
   addActivityLog,
   addLiveAlert,
+  replaceLiveAlerts,
   removeLiveAlert,
   setActiveDistance,
   setLiveAI,
@@ -70,8 +73,11 @@ export default function VolunteerDashboard() {
   } = useSelector((state) => state.volunteerLive);
 
   const userLocation = useRef({ lat: null, lon: null });
-  const victimSocketId = useRef(activeMission?.victimSocketId || null);
-  const liveUpdateInterval = useRef(null);
+  const presenceRequest = useRef(null);
+  const accepting = useRef(false);
+  const presenceGeneration = useRef(0);
+  const closedIncidents = useRef(new Set());
+  const routeRequest = useRef(0);
 
   const mapRef = useRef(null);
   const mapInstance = useRef(null);
@@ -85,7 +91,10 @@ export default function VolunteerDashboard() {
   };
 
   const drawRoute = async (victimLat, victimLon) => {
-    if (!mapInstance.current || !userLocation.current.lat) return;
+    const currentMap = mapInstance.current;
+    const incidentId = store.getState().volunteerLive.activeMission?.emergencyId;
+    if (!currentMap || !incidentId || !Number.isFinite(userLocation.current.lat)) return;
+    const version = ++routeRequest.current;
     try {
       const res = await apiFetch("/api/route", {
         method: "POST",
@@ -98,12 +107,13 @@ export default function VolunteerDashboard() {
         }),
       });
       const routeData = await res.json();
-      if (routeData.route) {
-        if (routeLine.current) mapInstance.current.removeLayer(routeLine.current);
+      if (routeData.route && version === routeRequest.current && mapInstance.current === currentMap
+        && store.getState().volunteerLive.activeMission?.emergencyId === incidentId) {
+        routeLine.current?.remove();
         routeLine.current = L.polyline(routeData.route, { color: "#ef4444", weight: 4 }).addTo(
-          mapInstance.current
+          currentMap
         );
-        mapInstance.current.fitBounds(routeLine.current.getBounds());
+        currentMap.fitBounds(routeLine.current.getBounds());
       }
     } catch (err) {
       console.warn("Route fetch failed:", err);
@@ -132,16 +142,95 @@ export default function VolunteerDashboard() {
       clearTimeout(resizeTimer);
       mapInstance.current?.remove();
       mapInstance.current = null;
+      userMarker.current = null;
+      victimMarker.current = null;
+      routeLine.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const showMission = (mission) => {
+    if (store.getState().volunteerLive.onlinePreference === false) return;
+    if (closedIncidents.current.has(mission.emergencyId)) return;
+    dispatch(setActiveMission(mission));
+    dispatch(removeLiveAlert(mission.emergencyId));
+    if (!mapInstance.current || !Number.isFinite(mission.lat) || !Number.isFinite(mission.lon)) return;
+    if (!victimMarker.current) {
+      victimMarker.current = L.marker([mission.lat, mission.lon], { icon: victimIcon })
+        .addTo(mapInstance.current)
+        .bindPopup("🚨 Victim location");
+    } else {
+      victimMarker.current.setLatLng([mission.lat, mission.lon]);
+    }
+    drawRoute(mission.lat, mission.lon);
+    if (Number.isFinite(userLocation.current.lat)) {
+      dispatch(setActiveDistance(
+        haversineKm(mission.lat, mission.lon, userLocation.current.lat, userLocation.current.lon).toFixed(2)
+      ));
+    }
+  };
+
+  const finishMission = (emergencyId, message = "✅ Emergency ended") => {
+    if (!emergencyId) return;
+    const wasActive = store.getState().volunteerLive.activeMission?.emergencyId === emergencyId;
+    dispatch(clearMission(emergencyId));
+    if (!wasActive) return;
+    victimMarker.current?.remove();
+    routeLine.current?.remove();
+    victimMarker.current = null;
+    routeLine.current = null;
+    addLog(message);
+  };
+
+  const syncPresence = async () => {
+    if (!socket.connected || !Number.isFinite(userLocation.current.lat) || presenceRequest.current) return;
+    const pending = [];
+    presenceRequest.current = pending;
+    const generation = presenceGeneration.current;
+    try {
+      const { isOnline, activeMission, volunteerName, onlinePreference } = store.getState().volunteerLive;
+      if (onlinePreference === false) return;
+      if (onlinePreference === null) {
+        const result = await requestSocket("resume-emergency", { asVolunteer: true });
+        if (generation !== presenceGeneration.current || !result.success) return;
+        if (!result.incident) {
+          if (activeMission) finishMission(activeMission.emergencyId);
+          return;
+        }
+      }
+      const result = await requestSocket("volunteer-online", { ...userLocation.current, name: volunteerName });
+      if (generation !== presenceGeneration.current) return;
+      if (!result.success) {
+        dispatch(setOnline(false));
+        addLog(result.message);
+        return;
+      }
+      dispatch(setOnlinePreference(true));
+      dispatch(setOnline(true));
+      if (result.mission) showMission(result.mission);
+      else if (activeMission) finishMission(activeMission.emergencyId, "Mission is no longer assigned.");
+      dispatch(replaceLiveAlerts(result.alerts.map((item) => ({ ...item, id: item.emergencyId }))));
+      if (!isOnline) addLog("✅ You are now online");
+    } catch {
+      if (generation === presenceGeneration.current) {
+        addLog("⚠️ Volunteer status could not be confirmed. Reconnecting will refresh it.");
+      }
+    } finally {
+      if (presenceRequest.current === pending) {
+        presenceRequest.current = null;
+        if (generation === presenceGeneration.current) pending.forEach((apply) => apply());
+      }
+    }
+  };
 
   useEffect(() => {
     if (!navigator.geolocation) return;
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
         const { latitude, longitude } = pos.coords;
+        const firstLocation = userLocation.current.lat === null;
         userLocation.current = { lat: latitude, lon: longitude };
+        if (firstLocation) syncPresence();
         if (mapInstance.current) {
           if (!userMarker.current) {
             userMarker.current = L.marker([latitude, longitude], { icon: volunteerIcon })
@@ -167,114 +256,73 @@ export default function VolunteerDashboard() {
   }, []);
 
   useEffect(() => {
-    connectSocket();
-    addLog("Connected to SafeCircle server");
-
-    socket.on("incoming-alert", (data) => {
-      dispatch(addLiveAlert({ ...data, id: Date.now() }));
-      addLog(`🚨 New alert received — ${data.distance} km away`);
-    });
-
-    socket.on("sos-severity-update", (data) => {
-      dispatch(
-        setLiveAI({
-          text: data.text,
-          emotion: data.emotion,
-          intensity: data.intensity,
-          severity: data.severity,
-          keyword_triggered: data.keyword_triggered,
-        })
-      );
-      if (data.victimSocketId) {
-        dispatch(
-          setAlertSeverity({
-            victimSocketId: data.victimSocketId,
-            severity: data.severity,
-            emotion: data.emotion,
-            intensity: data.intensity,
-            keyword_triggered: data.keyword_triggered,
-          })
-        );
-      }
+    const duringSync = (apply) => (data) => {
+      if (presenceRequest.current) presenceRequest.current.push(() => apply(data));
+      else apply(data);
+    };
+    const onAlert = (data) => {
+      if (closedIncidents.current.has(data.emergencyId)) return;
+      const state = store.getState().volunteerLive;
+      if (state.onlinePreference === false || state.activeMission?.emergencyId === data.emergencyId) return;
+      const known = state.liveAlerts.some((item) => item.emergencyId === data.emergencyId);
+      dispatch(addLiveAlert({ ...data, id: data.emergencyId }));
+      if (!known) addLog(`🚨 New alert received — ${data.distance} km away`);
+    };
+    const onSeverity = ({ emergencyId, ...data }) => {
+      dispatch(setLiveAI({ ...data, emergencyId }));
+      dispatch(setAlertSeverity({ ...data, emergencyId }));
       addLog(`🧠 AI: ${data.emotion?.toUpperCase()} — ${data.severity?.toUpperCase()}`);
-    });
-
-    socket.on("victim-location-update", (data) => {
-      if (victimMarker.current) {
-        victimMarker.current.setLatLng([data.lat, data.lon]);
-      }
-      drawRoute(data.lat, data.lon);
-      if (userLocation.current.lat) {
-        dispatch(
-          setActiveDistance(
-            haversineKm(data.lat, data.lon, userLocation.current.lat, userLocation.current.lon).toFixed(2)
-          )
-        );
-      }
-      if (victimSocketId.current) {
-        dispatch(
-          setActiveMission({ victimSocketId: victimSocketId.current, lat: data.lat, lon: data.lon })
-        );
-      }
+    };
+    const onLocation = ({ emergencyId, lat, lon }) => {
+      const { activeMission } = store.getState().volunteerLive;
+      if (activeMission?.emergencyId !== emergencyId) return;
+      showMission({ ...activeMission, lat, lon });
       addLog("📍 Victim location updated");
-    });
-
-    const handleEmergencyEnded = () => {
-      dispatch(clearMission());
-      victimSocketId.current = null;
-      clearInterval(liveUpdateInterval.current);
-      liveUpdateInterval.current = null;
-      if (victimMarker.current && mapInstance.current) {
-        mapInstance.current.removeLayer(victimMarker.current);
-        victimMarker.current = null;
-      }
-      if (routeLine.current && mapInstance.current) {
-        mapInstance.current.removeLayer(routeLine.current);
-        routeLine.current = null;
-      }
-      addLog("✅ Emergency ended");
     };
-
-    const handleSocketConnect = () => {
-      if (isOnline && userLocation.current.lat) {
-        socket.emit("volunteer-online", {
-          name: volunteerName,
-          lat: userLocation.current.lat,
-          lon: userLocation.current.lon,
-        });
-      }
+    const subscriptions = {
+      "incoming-alert": duringSync(onAlert),
+      "alert-unavailable": duringSync(({ emergencyId }) => dispatch(removeLiveAlert(emergencyId))),
+      "sos-severity-update": duringSync(onSeverity),
+      "victim-location-update": duringSync(onLocation),
+      "volunteer-mission": duringSync(showMission),
+      "volunteer-mission-released": duringSync(({ emergencyId }) => finishMission(emergencyId, "Assignment released.")),
+      "emergency-stopped": duringSync(({ emergencyId }) => {
+        closedIncidents.current.add(emergencyId);
+        finishMission(emergencyId);
+      }),
     };
+    const onDisconnect = () => {
+      presenceGeneration.current += 1;
+      presenceRequest.current = null;
+      dispatch(setOnline(false));
+    };
+    for (const [event, handler] of Object.entries(subscriptions)) socket.on(event, handler);
+    socket.on("connect", syncPresence);
+    socket.on("disconnect", onDisconnect);
+    if (socket.connected) syncPresence();
+    else {
+      dispatch(setOnline(false));
+      connectSocket();
+    }
 
-    socket.on("emergency-stopped", handleEmergencyEnded);
-    socket.on("admin-emergency-ended", handleEmergencyEnded);
-    socket.on("connect", handleSocketConnect);
+    const locationTimer = setInterval(() => {
+      const { isOnline, activeMission } = store.getState().volunteerLive;
+      if (!socket.connected || !isOnline || !Number.isFinite(userLocation.current.lat)) return;
+      socket.volatile.emit("volunteer-location-update", {
+        emergencyId: activeMission?.emergencyId,
+        ...userLocation.current,
+      });
+    }, 8000);
 
     return () => {
-      socket.off("incoming-alert");
-      socket.off("sos-severity-update");
-      socket.off("victim-location-update");
-      socket.off("emergency-stopped", handleEmergencyEnded);
-      socket.off("admin-emergency-ended", handleEmergencyEnded);
-      socket.off("connect", handleSocketConnect);
-      if (liveUpdateInterval.current) clearInterval(liveUpdateInterval.current);
+      presenceGeneration.current += 1;
+      presenceRequest.current = null;
+      clearInterval(locationTimer);
+      for (const [event, handler] of Object.entries(subscriptions)) socket.off(event, handler);
+      socket.off("connect", syncPresence);
+      socket.off("disconnect", onDisconnect);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    if (activeMission?.victimSocketId && !liveUpdateInterval.current) {
-      victimSocketId.current = activeMission.victimSocketId;
-      liveUpdateInterval.current = setInterval(() => {
-        if (victimSocketId.current && userLocation.current.lat) {
-          socket.emit("volunteer-location-update", {
-            emergencyId: activeMission?.emergencyId,
-            victimSocketId: victimSocketId.current,
-            lat: userLocation.current.lat,
-            lon: userLocation.current.lon,
-          });
-        }
-      }, 8000);
-    }
+    // Socket listeners read current mission and presence from Redux.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -283,62 +331,62 @@ export default function VolunteerDashboard() {
       alert("Please enter your name first.");
       return;
     }
-    if (!userLocation.current.lat) {
+    if (!Number.isFinite(userLocation.current.lat)) {
       alert("Waiting for your location, try again in a moment.");
       return;
     }
-    dispatch(setOnline(true));
-    socket.emit("volunteer-online", {
-      name: volunteerName,
-      lat: userLocation.current.lat,
-      lon: userLocation.current.lon,
-    });
-    addLog(`✅ You are now online as "${volunteerName}"`);
-  };
-
-  const goOffline = () => {
-    dispatch(setOnline(false));
-    socket.emit("volunteer-offline");
-    addLog("🔴 You are now offline");
-  };
-
-  const acceptAlert = async (alert) => {
-    victimSocketId.current = alert.victimSocketId;
-    dispatch(
-      setActiveMission({ victimSocketId: alert.victimSocketId, emergencyId: alert.emergencyId, lat: alert.lat, lon: alert.lon })
-    );
-    victimSocketId.current = alert.victimSocketId; // Needed if using ref elsewhere
-    socket.emit("volunteer-responding", {
-      emergencyId: alert.emergencyId,
-      victimSocketId: alert.victimSocketId,
-      volunteerName,
-      lat: userLocation.current.lat,
-      lon: userLocation.current.lon,
-    });
-    addLog(`🙋 You accepted an alert ${alert.distance} km away`);
-    dispatch(removeLiveAlert(alert.id));
-    dispatch(setActiveDistance(alert.distance));
-
-    if (mapInstance.current && alert.lat && alert.lon) {
-      if (victimMarker.current) mapInstance.current.removeLayer(victimMarker.current);
-      victimMarker.current = L.marker([alert.lat, alert.lon], { icon: victimIcon })
-        .addTo(mapInstance.current)
-        .bindPopup("🚨 Victim location");
-      await drawRoute(alert.lat, alert.lon);
-      addLog("🗺️ Shortest route calculated to victim");
+    dispatch(setOnlinePreference(true));
+    if (socket.connected) syncPresence();
+    else {
+      connectSocket();
+      addLog("Connecting to confirm volunteer availability");
     }
+  };
 
-    if (liveUpdateInterval.current) clearInterval(liveUpdateInterval.current);
-    liveUpdateInterval.current = setInterval(() => {
-      if (victimSocketId.current && userLocation.current.lat) {
-        socket.emit("volunteer-location-update", {
-          emergencyId: alert.emergencyId,
-          victimSocketId: victimSocketId.current,
-          lat: userLocation.current.lat,
-          lon: userLocation.current.lon,
-        });
+  const goOffline = async () => {
+    presenceGeneration.current += 1;
+    presenceRequest.current = null;
+    dispatch(setOnlinePreference(false));
+    dispatch(setOnline(false));
+    dispatch(replaceLiveAlerts([]));
+    const currentMission = store.getState().volunteerLive.activeMission;
+    if (currentMission) finishMission(currentMission.emergencyId, "Assignment released.");
+    if (!socket.connected) {
+      addLog("Connection lost while going offline. The server will release the assignment after the reconnect window.");
+      return;
+    }
+    try {
+      const result = await requestSocket("volunteer-offline");
+      addLog(result.success ? "🔴 You are now offline" : "Server could not confirm your offline status.");
+    } catch {
+      addLog("Connection lost while going offline. Active assignments expire if you stay disconnected.");
+    }
+  };
+
+  const acceptAlert = async (item) => {
+    if (accepting.current) return;
+    accepting.current = true;
+    const generation = presenceGeneration.current;
+    try {
+      const result = await requestSocket("volunteer-responding", {
+        emergencyId: item.emergencyId,
+        ...userLocation.current,
+      });
+      if (generation !== presenceGeneration.current) return;
+      if (!result.success) {
+        addLog(result.message);
+        syncPresence();
+        return;
       }
-    }, 8000);
+      showMission(result.mission);
+      dispatch(removeLiveAlert(item.id));
+      addLog(`🙋 You accepted an alert ${item.distance} km away`);
+    } catch {
+      addLog("⚠️ Acceptance could not be confirmed. Reconnect to check your mission.");
+      syncPresence();
+    } finally {
+      accepting.current = false;
+    }
   };
 
   const SEVERITY_COLORS = {
@@ -366,8 +414,8 @@ export default function VolunteerDashboard() {
   };
 
   const getAlertSeverity = (alert) => {
-    if (alert.victimSocketId && alertSeverities[alert.victimSocketId]) {
-      return alertSeverities[alert.victimSocketId];
+    if (alert.emergencyId && alertSeverities[alert.emergencyId]) {
+      return alertSeverities[alert.emergencyId];
     }
     return liveAI;
   };

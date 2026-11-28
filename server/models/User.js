@@ -47,7 +47,7 @@ const userSchema = new mongoose.Schema({
   },
   volunteerStatus: {
     type: String,
-    enum: ["none", "pending"],
+    enum: ["none", "pending", "approved"],
     default: "none",
   },
   volunteerAvailability: {

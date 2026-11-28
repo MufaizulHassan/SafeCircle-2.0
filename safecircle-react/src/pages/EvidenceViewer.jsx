@@ -34,8 +34,8 @@ export default function EvidenceViewer() {
   }, [token]);
 
   // Fetch video as blob when selected changes — works across origins
-  const loadVideo = useCallback(async (item) => {
-    if (!item) { setVideoUrl(null); return; }
+  const loadVideo = useCallback(async (item, signal) => {
+    if (!item) { setVideoUrl(null); setVideoLoading(false); return; }
     setVideoLoading(true);
     setVideoError(false);
     // Revoke previous blob
@@ -46,38 +46,49 @@ export default function EvidenceViewer() {
     try {
       const res = await apiFetch(`/api/evidence/${item._id}/file`, {
         headers: { Authorization: `Bearer ${token}` },
+        signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const blob = await res.blob();
+      if (signal.aborted) return;
       const url = URL.createObjectURL(blob);
       prevBlobUrl.current = url;
       setVideoUrl(url);
     } catch (err) {
+      if (signal.aborted) return;
       console.warn("Video load failed:", err);
       setVideoError(true);
       setVideoUrl(null);
     } finally {
-      setVideoLoading(false);
+      if (!signal.aborted) setVideoLoading(false);
     }
   }, [token]);
 
   useEffect(() => {
+    const controller = new AbortController();
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    loadVideo(selected);
+    loadVideo(selected, controller.signal);
     return () => {
+      controller.abort();
       if (prevBlobUrl.current) {
         URL.revokeObjectURL(prevBlobUrl.current);
+        prevBlobUrl.current = null;
       }
     };
   }, [selected, loadVideo]);
 
   const handleDelete = async (id) => {
     if (!confirm("Delete this recording permanently?")) return;
-    await apiFetch(`/api/evidence/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
-    setEvidence((prev) => prev.filter((e) => e._id !== id));
-    if (selected?._id === id) {
+    try {
+      const response = await apiFetch(`/api/evidence/${id}`, {
+        method: "DELETE", headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) throw new Error("Could not delete this recording. Please try again.");
       const remaining = evidence.filter((e) => e._id !== id);
-      setSelected(remaining.length > 0 ? remaining[0] : null);
+      setEvidence((prev) => prev.filter((e) => e._id !== id));
+      setSelected((current) => current?._id === id ? remaining[0] || null : current);
+    } catch (error) {
+      alert(error.message);
     }
   };
 
@@ -164,7 +175,7 @@ export default function EvidenceViewer() {
         <div className="card ev-empty">
           <div className="ev-empty-icon">📁</div>
           <h2>No Evidence Recorded</h2>
-          <p>Recordings from SOS alerts will appear here automatically.<br />All evidence is encrypted and securely stored.</p>
+          <p>Recordings from SOS alerts will appear here after the upload completes.</p>
         </div>
       ) : (
         <div className="ev-layout">
