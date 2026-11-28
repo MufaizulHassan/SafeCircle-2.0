@@ -4,23 +4,71 @@ console.log("evidence.js loaded");
 let db;
 
 // ===== OPEN INDEXEDDB =====
-function openDB() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open("SafeCircleEvidenceDB", 2);
+const recovery = () => import("/shared/evidence-recovery.js");
+async function openDB() {
+  return (await recovery()).openEvidenceDatabase();
+}
 
-    req.onupgradeneeded = (e) => {
-      const database = e.target.result;
-      if (!database.objectStoreNames.contains("videos")) {
-        database.createObjectStore("videos", { autoIncrement: true });
-      }
-      if (!database.objectStoreNames.contains("recordings")) {
-        database.createObjectStore("recordings", { keyPath: "id", autoIncrement: true });
+async function loadDeviceQueue() {
+  const user = JSON.parse(localStorage.getItem("sc_user") || "null");
+  const ownerId = user?._id || user?.id;
+  const token = localStorage.getItem("sc_token");
+  if (!ownerId || !token) return;
+  const evidence = await recovery();
+  const records = await evidence.listDeviceRecordings(ownerId);
+  const section = document.getElementById("deviceQueue");
+  section.replaceChildren();
+  for (const record of records) {
+    const row = document.createElement("p");
+    row.textContent = `${new Date(record.updatedAt).toLocaleString()} · ${{
+      synced: "Synced to server", pending: "Upload pending", failed: "Upload needs retry", recording: "Recording or interrupted",
+      blocked: "Upload unavailable",
+    }[record.state]} `;
+    const button = document.createElement("button");
+    const download = ["synced", "blocked"].includes(record.state);
+    button.textContent = record.state === "recording" ? "Recover" : download ? "Download device copy" : "Retry uploads";
+    if (record.error) row.append(document.createTextNode(record.error + " "));
+    button.onclick = async () => {
+      button.disabled = true;
+      try {
+        if (download) {
+          const blob = await evidence.getDeviceRecording(record.id, ownerId);
+          if (!blob) throw new Error("No device copy is available.");
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = `evidence-${record.id}.${blob.type === "video/mp4" ? "mp4" : "webm"}`;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 30_000);
+        } else {
+          if (record.state === "recording" && !await evidence.recoverRecording(record.id, ownerId)) {
+            throw new Error("The recording is active or has no recoverable video.");
+          }
+          await evidence.syncDeviceRecordings(ownerId, async (path, options) => {
+            if (localStorage.getItem("sc_token") !== token) throw new Error("The recording session changed.");
+            const res = await fetch(path, {
+              ...options, signal: AbortSignal.timeout(120_000),
+              headers: { ...options.headers, Authorization: `Bearer ${token}` },
+            });
+            const body = await res.json();
+            if (!res.ok) {
+              const error = new Error(body.message || "Upload failed.");
+              error.status = res.status;
+              throw error;
+            }
+            return body;
+          });
+          await Promise.all([loadDeviceQueue(), loadSyncedEvidence()]);
+        }
+      } catch (error) {
+        row.append(document.createTextNode(error.message));
+      } finally {
+        button.disabled = false;
       }
     };
-
-    req.onsuccess = (e) => resolve(e.target.result);
-    req.onerror = (e) => reject(e);
-  });
+    section.append(row);
+    row.append(button);
+  }
 }
 
 // ===== LOAD ALL VIDEOS =====
@@ -32,13 +80,12 @@ async function loadEvidences() {
     const tx = db.transaction("videos", "readonly");
     const store = tx.objectStore("videos");
 
-    const allKeys = await new Promise((res) => {
-      store.getAllKeys().onsuccess = (e) => res(e.target.result);
-    });
-
-    const allVideos = await new Promise((res) => {
-      store.getAll().onsuccess = (e) => res(e.target.result);
-    });
+    const [allKeys, allVideos] = await Promise.all([store.getAllKeys(), store.getAll()].map((request) =>
+      new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      }),
+    ));
 
     if (allVideos.length === 0) {
       grid.innerHTML = `
@@ -184,13 +231,37 @@ function deleteEvidence(key, cardEl) {
         const card = document.createElement("div");
         card.className = "evidence-card";
         card.innerHTML = `
-          <video src="/api/evidence/${item._id}/file?token=${token}" controls></video>
+          <video controls hidden></video><button type="button">Load recording</button>
           <div class="evidence-meta">
             <span>📅 ${date.toLocaleDateString()}</span>
             <span>🕐 ${date.toLocaleTimeString()}</span>
-            ${item.user ? `<span>👤 ${item.user.name}</span>` : `<span>👤 Anonymous</span>`}
+            <span class="evidence-owner"></span>
           </div>
         `;
+        card.querySelector(".evidence-owner").textContent = item.user?.name || "Anonymous";
+        const video = card.querySelector("video");
+        const button = card.querySelector("button");
+        button.onclick = async () => {
+          button.disabled = true;
+          try {
+            const result = await fetch(`/api/evidence/${item._id}/playback`, {
+              method: "POST", headers: { Authorization: `Bearer ${token}` },
+            });
+            if (!result.ok) throw new Error("Playback unavailable");
+            video.src = (await result.json()).path;
+            video.hidden = false;
+            button.hidden = true;
+          } catch {
+            button.textContent = "Retry playback";
+          } finally {
+            button.disabled = false;
+          }
+        };
+        video.onerror = () => {
+          video.hidden = true;
+          button.hidden = false;
+          button.textContent = "Retry playback";
+        };
         grid.appendChild(card);
       });
     } catch (err) {
@@ -203,6 +274,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
   loadEvidences();
   loadSyncedEvidence();
+  loadDeviceQueue().catch(() => {});
+  window.addEventListener("online", () => loadDeviceQueue().catch(() => {}));
 
   document.getElementById("clearAllBtn").addEventListener("click", async () => {
     if (!confirm("Delete ALL recordings permanently? This cannot be undone.")) return;

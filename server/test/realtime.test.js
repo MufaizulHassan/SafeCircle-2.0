@@ -20,6 +20,10 @@ const User = require("../models/User");
 const Emergency = require("../models/Emergency");
 const Evidence = require("../models/Evidence");
 const Otp = require("../models/Otp");
+const configureSocketAdapter = require("../services/socket-adapter");
+const { initPresence } = require("../services/presence");
+const { initEvidenceUploads } = require("../routes/evidence-uploads");
+const { startEvidenceCleanup } = require("../services/evidence-storage");
 
 function waitFor(socket, event, match = () => true) {
   return new Promise((resolve, reject) => {
@@ -83,7 +87,7 @@ test("SOS retries, late dispatch, mission recovery, transcript privacy and verif
     await mongoose.connection.dropDatabase();
     await mongoose.disconnect();
   });
-  await Emergency.init();
+  await Promise.all([Emergency.init(), Evidence.init(), initPresence(), initEvidenceUploads()]);
   app.use(express.json());
   app.set("resolveEmergency", realtime.resolveEmergency);
   app.use("/api/system", systemRoutes);
@@ -149,6 +153,15 @@ test("SOS retries, late dispatch, mission recovery, transcript privacy and verif
   assert.equal(standby.success, true);
   assert.deepEqual(standby.alerts.map((item) => item.emergencyId), [emergencyId]);
   assert.equal((await alert).emergencyId, emergencyId);
+  const unconfirmed = (await request(firstTab, "sync-emergency")).incident;
+  assert.equal(unconfirmed.saved, true);
+  assert.equal(unconfirmed.attempted, 1);
+  assert.equal(unconfirmed.notified, 0);
+  assert.equal(unconfirmed.accepted, 0);
+  const received = waitFor(firstTab, "alert-confirmed", (data) => data.notified === 1);
+  assert.equal((await request(nearby, "volunteer-alert-received", { emergencyId })).success, true);
+  assert.equal((await received).accepted, 0);
+  assert.equal((await request(farAway, "volunteer-alert-received", { emergencyId })).success, false);
   assert.equal((await request(farAway, "volunteer-responding", { emergencyId, lat: 40, lon: 40 })).success, false);
 
   const unrelatedUpdates = [];
@@ -277,6 +290,36 @@ test("SOS retries, late dispatch, mission recovery, transcript privacy and verif
     assert.ok(restoredSearch.nextSearchAt > new Date());
   });
 
+  await t.test("a reopened responder slot reoffers previously delivered alerts", async () => {
+    const owner = await account("waiting-owner", "user");
+    const waiting = await account("waiting-volunteer", "volunteer");
+    const volunteer = await socketFor(waiting);
+    const area = { lat: 55, lon: 40 };
+    await request(volunteer, "volunteer-online", area);
+    const reopened = waitFor(volunteer, "incoming-alert");
+    const disconnected = new mongoose.Types.ObjectId();
+    const stillAssigned = Array.from({ length: 4 }, () => new mongoose.Types.ObjectId());
+    const incident = await Emergency.create({
+      userId: owner.id, ...area, status: "ACTIVE", activeKey: owner.id,
+      acceptedVolunteerIds: [disconnected, ...stillAssigned],
+      notifiedVolunteerIds: [waiting.id, disconnected, ...stillAssigned],
+      responders: [
+        { userId: waiting.id, status: "PENDING", deliveredAt: new Date(), nextDeliveryAt: new Date(Date.now() + 60_000) },
+        { userId: disconnected, status: "ACCEPTED", leaseUntil: new Date(0) },
+        ...stillAssigned.map((userId) => ({ userId, status: "ACCEPTED", leaseUntil: new Date(Date.now() + 60_000) })),
+      ],
+    });
+    assert.equal((await reopened).emergencyId, incident.id);
+    const saved = await Emergency.findById(incident.id);
+    assert.equal(saved.status, "SEARCHING");
+    assert.equal(saved.acceptedVolunteerIds.length, 4);
+    const row = saved.responders.find((item) => item.userId.toString() === waiting.id);
+    assert.ok(row.deliveredAt);
+    assert.equal(row.needsDelivery, true);
+    await request(volunteer, "volunteer-alert-received", { emergencyId: incident.id });
+    assert.equal(await Emergency.exists({ _id: incident.id, "responders.needsDelivery": true }), null);
+  });
+
   await t.test("only account-email verification unlocks a volunteer application", async () => {
     process.env.ADMIN_EMAILS = "new@example.test";
     const signup = await fetch(`${base}/api/auth/signup`, {
@@ -331,5 +374,157 @@ test("SOS retries, late dispatch, mission recovery, transcript privacy and verif
     const data = await list.json();
     assert.equal(data.evidence.length, 2);
     assert.equal(data.evidence.some((item) => Object.hasOwn(item, "video")), false);
+  });
+
+  await t.test("multipart recovery survives partial upload, duplicate parts and lost completion replies", async () => {
+    const recordingId = randomUUID();
+    const path = `/api/evidence/uploads/${recordingId}`;
+    const metadata = { incidentId: emergencyId, size: 1024 * 1024 + 3, mimeType: "video/webm", complete: false };
+    const send = (route, account = victim, method = "PUT", body = metadata) => fetch(base + route, {
+      method,
+      headers: {
+        Authorization: `Bearer ${account.token}`,
+        "Content-Type": Buffer.isBuffer(body) ? "application/octet-stream" : "application/json",
+      },
+      body: method === "GET" ? undefined : Buffer.isBuffer(body) ? body : JSON.stringify(body),
+    });
+    assert.equal((await send(path, outside)).status, 404);
+    assert.deepEqual((await (await send(path)).json()).received, []);
+    const first = Buffer.alloc(1024 * 1024, 65);
+    assert.equal((await send(`${path}/parts/0`, outside, "PUT", first)).status, 404);
+    assert.equal((await send(`${path}/parts/0`, victim, "PUT", first)).status, 200);
+    assert.equal((await send(`${path}/parts/0`, victim, "PUT", first)).status, 200);
+    assert.equal((await send(`${path}/parts/0`, victim, "PUT", Buffer.alloc(first.length, 66))).status, 409);
+    assert.deepEqual((await (await send(path)).json()).received, [0]);
+    assert.equal((await send(`${path}/complete`, victim, "POST")).status, 409);
+    assert.equal((await send(`${path}/parts/1`, victim, "PUT", Buffer.from("end"))).status, 200);
+    const complete = await send(`${path}/complete`, victim, "POST");
+    const result = await complete.json();
+    assert.equal(complete.status, 200, JSON.stringify(result));
+    assert.equal((await (await send(`${path}/complete`, victim, "POST")).json()).evidenceId, result.evidenceId);
+    assert.equal((await (await send(path)).json()).evidenceId, result.evidenceId);
+    const evidence = await Evidence.findById(result.evidenceId);
+    assert.equal(evidence.incident.toString(), emergencyId);
+    assert.equal(evidence.complete, false);
+    const grant = `/api/evidence/${evidence.id}/playback`;
+    assert.equal((await send(grant, outside, "POST")).status, 403);
+    const playback = (await (await send(grant, victim, "POST")).json()).path;
+    const suffix = await fetch(base + playback, { headers: { Range: "bytes=-3" } });
+    assert.equal(suffix.status, 206);
+    assert.equal(await suffix.text(), "end");
+    const attachment = await fetch(base + playback + "&download=1", { headers: { Range: "bytes=0-0" } });
+    assert.equal(attachment.status, 206);
+    assert.match(attachment.headers.get("content-disposition"), /attachment/);
+    await attachment.arrayBuffer();
+    assert.equal((await fetch(base + playback.replace(evidence.id, emergencyId))).status, 403);
+    assert.equal((await fetch(`${base}/api/evidence?token=${victim.token}`)).status, 401);
+    const scopedToken = new URL(base + playback).searchParams.get("playback");
+    assert.equal((await fetch(base + "/api/evidence", { headers: { Authorization: `Bearer ${scopedToken}` } })).status, 401);
+    const audit = mongoose.connection.db.collection("evidence_audit");
+    assert.equal(await audit.countDocuments({ evidenceId: evidence._id, action: "view" }), 1);
+    assert.equal(await audit.countDocuments({ evidenceId: evidence._id, action: "download" }), 1);
+    await mongoose.connection.db.collection("evidence_videos.files").deleteOne({ _id: evidence.fileId });
+    const chunks = mongoose.connection.db.collection("evidence_videos.chunks");
+    assert.ok(await chunks.countDocuments({ files_id: evidence.fileId }));
+    assert.equal((await send(`/api/evidence/${evidence.id}`, victim, "DELETE")).status, 200);
+    assert.equal(await chunks.countDocuments({ files_id: evidence.fileId }), 0);
+    assert.equal((await fetch(base + playback)).status, 404);
+    assert.equal(await audit.countDocuments({ evidenceId: evidence._id, action: "deleted" }), 1);
+    assert.equal((await send(path)).status, 410);
+  });
+
+  await t.test("retention keeps historical recordings by default and purges them when enabled", async () => {
+    const raw = {
+      user: new mongoose.Types.ObjectId(victim.id), video: Buffer.from("older video"),
+      mimeType: "video/webm", recordedAt: new Date(Date.now() - 2 * 86_400_000),
+    };
+    const old = (await Evidence.collection.insertOne(raw)).insertedId;
+    const pending = (await Evidence.collection.insertOne({
+      ...raw, _id: new mongoose.Types.ObjectId(), deleteRequestedAt: new Date(), deleteRequestedBy: raw.user,
+    })).insertedId;
+    async function untilDeleted(id) {
+      for (let tries = 0; tries < 40 && await Evidence.exists({ _id: id }); tries++) await delay(25);
+      assert.equal(await Evidence.exists({ _id: id }), null);
+    }
+    const standard = startEvidenceCleanup();
+    try {
+      await untilDeleted(pending);
+      assert.ok(await Evidence.exists({ _id: old }));
+    } finally {
+      standard();
+    }
+    const retention = startEvidenceCleanup("1");
+    try {
+      await untilDeleted(old);
+      assert.equal(await mongoose.connection.db.collection("evidence_audit").countDocuments({
+        evidenceId: old, action: "retention-deleted",
+      }), 1);
+    } finally {
+      retention();
+    }
+  });
+
+  const hello = await mongoose.connection.db.admin().command({ hello: 1 });
+  await t.test("separate backend nodes share SOS delivery, failover and assignment limits", {
+    skip: !hello.setName && "Requires a local MongoDB replica set.",
+  }, async (test) => {
+    realtime.stop();
+    const nodes = [0, 1].map(() => {
+      const http = require("node:http").createServer();
+      const socketServer = new Server(http);
+      return { http, socketServer, realtime: registerRealtime(socketServer) };
+    });
+    test.after(async () => {
+      for (const node of nodes) node.realtime.stop();
+      await Promise.all(nodes.map((node) => node.socketServer.close()));
+    });
+    for (const node of nodes) {
+      await configureSocketAdapter(node.socketServer, mongoose.connection.db, "mongo");
+      await node.realtime.restoreSearches();
+      node.http.listen(0, "127.0.0.1");
+      await once(node.http, "listening");
+    }
+    const open = async (node, account) => {
+      const socket = connect(`http://127.0.0.1:${node.http.address().port}`, {
+        transports: ["websocket"], auth: { token: account.token }, forceNew: true, reconnection: false,
+      });
+      await waitFor(socket, "connect");
+      return socket;
+    };
+    const area = { lat: -30, lon: 40 };
+    const volunteer = await account("distributed-volunteer", "volunteer");
+    const [ownerA, ownerB, volunteerA, volunteerB] = await Promise.all([
+      open(nodes[0], await account("distributed-owner-a", "user")),
+      open(nodes[1], await account("distributed-owner-b", "user")),
+      open(nodes[0], volunteer), open(nodes[1], volunteer),
+    ]);
+    await request(volunteerB, "volunteer-online", area);
+    const remoteAlert = waitFor(volunteerB, "incoming-alert");
+    const a = (await request(ownerA, "sos-alert", area)).incident.emergencyId;
+    assert.equal((await remoteAlert).emergencyId, a);
+    assert.equal((await request(ownerA, "sync-emergency")).incident.notified, 0);
+    nodes[0].realtime.stop();
+    const retried = waitFor(volunteerB, "incoming-alert", ({ emergencyId }) => emergencyId === a);
+    await Emergency.updateOne({ _id: a }, { $set: { nextDispatchAt: new Date(0), "responders.$[].nextDeliveryAt": new Date(0) } });
+    assert.equal((await retried).emergencyId, a);
+    const ack = waitFor(ownerA, "alert-confirmed", ({ notified }) => notified === 1);
+    await request(volunteerB, "volunteer-alert-received", { emergencyId: a });
+    assert.equal((await ack).emergencyId, a);
+    const b = (await request(ownerB, "sos-alert", area)).incident.emergencyId;
+    await request(volunteerA, "volunteer-online", area);
+    const attempts = await Promise.all([
+      request(volunteerA, "volunteer-responding", { emergencyId: a, ...area }),
+      request(volunteerB, "volunteer-responding", { emergencyId: b, ...area }),
+    ]);
+    assert.equal(attempts.filter(({ success }) => success).length, 1);
+    assert.equal(await Emergency.countDocuments({
+      _id: { $in: [a, b] }, responders: { $elemMatch: { userId: volunteer.id, status: "ACCEPTED" } },
+    }), 1);
+    await mongoose.connection.db.collection("volunteer_presence").deleteOne({ _id: volunteerB.id });
+    const expired = waitFor(volunteerB, "volunteer-presence-expired");
+    volunteerB.emit("volunteer-location-update", area);
+    await expired;
+    const restored = await request(volunteerB, "volunteer-online", area);
+    assert.equal(restored.mission.emergencyId, attempts.find(({ success }) => success).mission.emergencyId);
   });
 });

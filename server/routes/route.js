@@ -8,10 +8,11 @@ router.post("/", async (req, res) => {
   try {
     const { lat1, lon1, lat2, lon2 } = req.body;
 
-    if ([lat1, lon1, lat2, lon2].some((v) => typeof v !== "number")) {
+    if (![lat1, lon1, lat2, lon2].every(Number.isFinite)
+      || Math.abs(lat1) > 90 || Math.abs(lat2) > 90 || Math.abs(lon1) > 180 || Math.abs(lon2) > 180) {
       return res.status(400).json({
         success: false,
-        message: "lat1, lon1, lat2, lon2 must be numbers"
+        message: "Valid latitude and longitude pairs are required"
       });
     }
 
@@ -19,6 +20,7 @@ router.post("/", async (req, res) => {
       "https://api.openrouteservice.org/v2/directions/driving-car/geojson",
       {
         method: "POST",
+        signal: AbortSignal.timeout(5000),
         headers: {
           Authorization: process.env.ORS_API_KEY,
           "Content-Type": "application/json",

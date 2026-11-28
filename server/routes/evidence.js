@@ -9,8 +9,16 @@ const multer = require("multer");
 const rateLimit = require("express-rate-limit");
 const { pipeline } = require("node:stream/promises");
 const mongoose = require("mongoose");
+const jwt = require("jsonwebtoken");
+const { randomUUID } = require("node:crypto");
 const Evidence = require("../models/Evidence");
+const Emergency = require("../models/Emergency");
+const User = require("../models/User");
 const { protect } = require("../middleware/auth");
+const { evidenceBucket: getBucket, auditEvidence, purgeEvidence } = require("../services/evidence-storage");
+const { router: recoveryUploads } = require("./evidence-uploads");
+
+router.use("/uploads", recoveryUploads);
 
 const uploadLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
@@ -18,8 +26,29 @@ const uploadLimiter = rateLimit({
   message: { success: false, message: "Too many evidence uploads, please try again later." },
 });
 
-function getBucket() {
-  return new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: "evidence_videos" });
+const PLAYBACK_AUDIENCE = "safecircle-evidence";
+const PLAYBACK_ISSUER = "safecircle";
+
+function canAccess(item, user) {
+  return user.role === "admin" || item.user?.toString() === user.id;
+}
+
+async function authorizePlayback(req, res, next) {
+  if (req.headers.authorization) return protect(req, res, next);
+  try {
+    const playback = jwt.verify(req.query.playback, process.env.JWT_SECRET, {
+      audience: PLAYBACK_AUDIENCE, issuer: PLAYBACK_ISSUER, algorithms: ["HS256"],
+    });
+    if (playback.file !== req.params.id || !mongoose.isObjectIdOrHexString(playback.sub)) {
+      return res.status(403).json({ success: false, message: "Playback link is limited to one recording" });
+    }
+    req.user = await User.findById(playback.sub).select("role");
+    if (!req.user) return res.sendStatus(401);
+    req.playbackId = playback.jti;
+    next();
+  } catch {
+    res.status(401).json({ success: false, message: "Playback link has expired or is invalid" });
+  }
 }
 
 const gridStorage = {
@@ -74,9 +103,16 @@ router.post("/", protect, uploadLimiter, handleVideoUpload, async (req, res) => 
       return res.status(400).json({ success: false, message: "No video file provided" });
     }
 
-    const { lat, lon } = req.body;
+    const { lat, lon, incidentId, complete } = req.body;
+    if (incidentId !== undefined && (!mongoose.isObjectIdOrHexString(incidentId)
+      || !await Emergency.exists({ _id: incidentId, userId: req.user._id }))) {
+      await getBucket().delete(req.file.fileId);
+      return res.status(404).json({ success: false, message: "Incident not found" });
+    }
     const evidence = new Evidence({
       user: req.user._id,
+      incident: incidentId,
+      complete: complete !== "false",
       fileId: req.file.fileId,
       mimeType: req.file.mimetype,
       lat: lat && Number.isFinite(Number(lat)) ? Number(lat) : undefined,
@@ -100,7 +136,7 @@ router.post("/", protect, uploadLimiter, handleVideoUpload, async (req, res) => 
 // ===== LIST EVIDENCE (GET /api/evidence) =====
 router.get("/", protect, async (req, res) => {
   try {
-    const filter = req.user.role === "admin" ? {} : { user: req.user._id };
+    const filter = { deleteRequestedAt: null, ...(req.user.role === "admin" ? {} : { user: req.user._id }) };
     const evidence = await Evidence.find(filter)
       .select("-video")
       .populate("user", "name email")
@@ -113,19 +149,31 @@ router.get("/", protect, async (req, res) => {
   }
 });
 
+router.post("/:id/playback", protect, async (req, res) => {
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(400);
+  const item = await Evidence.findOne({ _id: req.params.id, deleteRequestedAt: null }).select("user incident");
+  if (!item) return res.sendStatus(404);
+  if (!canAccess(item, req.user)) return res.sendStatus(403);
+  const playback = jwt.sign({ file: item.id }, process.env.JWT_SECRET, {
+    audience: PLAYBACK_AUDIENCE, issuer: PLAYBACK_ISSUER,
+    subject: req.user.id, jwtid: randomUUID(), expiresIn: "10m",
+  });
+  res.set("Cache-Control", "private, no-store");
+  res.json({ success: true, path: `/api/evidence/${item.id}/file?playback=${encodeURIComponent(playback)}` });
+});
+
 // ===== STREAM VIDEO FILE (GET /api/evidence/:id/file) =====
 // Supports HTTP Range requests so the video player can seek
-router.get("/:id/file", protect, async (req, res) => {
+router.get("/:id/file", authorizePlayback, async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({ success: false, message: "Invalid ID" });
     }
 
-    const item = await Evidence.findById(req.params.id).select("-video");
+    const item = await Evidence.findOne({ _id: req.params.id, deleteRequestedAt: null }).select("-video");
     if (!item) return res.status(404).json({ success: false, message: "Not found" });
 
-    const isOwner = item.user && item.user.toString() === req.user._id.toString();
-    if (req.user.role !== "admin" && !isOwner) {
+    if (!canAccess(item, req.user)) {
       return res.status(403).json({ success: false, message: "Access denied" });
     }
 
@@ -151,13 +199,23 @@ router.get("/:id/file", protect, async (req, res) => {
       "Content-Type": item.mimeType || "video/webm",
       "Accept-Ranges": "bytes",
       "Cache-Control": "private, no-store",
+      "Referrer-Policy": "no-referrer",
+      "Cross-Origin-Resource-Policy": "cross-origin",
     });
+    if (req.query.download === "1") {
+      const ext = item.mimeType?.match(/^video\/(mp4|ogg)/)?.[1] || "webm";
+      res.attachment(`evidence-${item.id}.${ext}`);
+      res.type(item.mimeType || "video/webm");
+    }
     const ranges = req.headers.range ? req.range(fileSize) : null;
     if (ranges && (!Array.isArray(ranges) || ranges.type !== "bytes" || ranges.length !== 1)) {
       return res.status(416).set("Content-Range", `bytes */${fileSize}`).end();
     }
     const start = ranges?.[0].start ?? 0;
     const end = ranges ? ranges[0].end + 1 : fileSize;
+    if (req.method !== "HEAD") {
+      await auditEvidence(req.query.download === "1" ? "download" : "view", item, req.user._id, req.playbackId);
+    }
     res.set("Content-Length", String(end - start));
     if (ranges) res.status(206).set("Content-Range", `bytes ${start}-${end - 1}/${fileSize}`);
     if (req.method === "HEAD") return res.end();
@@ -185,17 +243,14 @@ router.delete("/:id", protect, async (req, res) => {
     const item = await Evidence.findById(req.params.id).select("-video");
     if (!item) return res.status(404).json({ success: false, message: "Not found" });
 
-    const isOwner = item.user && item.user.toString() === req.user._id.toString();
-    if (req.user.role !== "admin" && !isOwner) {
+    if (!canAccess(item, req.user)) {
       return res.status(403).json({ success: false, message: "Access denied" });
     }
 
-    if (item.fileId) {
-      const bucket = getBucket();
-      if (await bucket.find({ _id: item.fileId }).hasNext()) await bucket.delete(item.fileId);
-    }
-
-    await item.deleteOne();
+    const pending = await Evidence.findOneAndUpdate({ _id: item._id, deleteRequestedAt: null }, {
+      $set: { deleteRequestedAt: new Date(), deleteRequestedBy: req.user._id },
+    }, { returnDocument: "after" }).select("-video");
+    if (pending) await purgeEvidence(pending);
     res.json({ success: true, message: "Evidence deleted" });
   } catch (err) {
     console.error("Evidence delete error:", err);

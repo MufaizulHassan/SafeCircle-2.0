@@ -2,10 +2,13 @@ const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
 const User = require("./models/User");
 const Emergency = require("./models/Emergency");
+const { upsertPresence, listPresence: readPresence, deletePresence, setPresenceLocation, assignPresence, PRESENCE_MS } = require("./services/presence");
 
 const OPEN = ["SEARCHING", "ACTIVE"];
 const SEARCH_INTERVAL = 30_000;
 const LOCATION_HANDOFF_INTERVAL = 20_000;
+const DELIVERY_INTERVAL = 10_000;
+const MISSION_LEASE = PRESENCE_MS + SEARCH_INTERVAL;
 const MAX_RADIUS = 25;
 const MAX_RESPONDERS = 5;
 const DISTRESS_KEYWORDS = [
@@ -55,17 +58,17 @@ async function classifyTranscript(text) {
 }
 
 function registerRealtime(io) {
-  const volunteers = new Map();
-  const searchTimers = new Map();
-  const disconnectTimers = new Map();
-  const accepting = new Set();
-  const releasing = new Map();
-  const locationPublishers = new Map();
-  const locationWrites = new Map();
   let stopping = false;
+  let worker;
+  let ticking = false;
+  const disconnecting = new Set();
 
-  function connectedResponders(emergencyId) {
-    const responders = [...volunteers.values()].filter((volunteer) => volunteer.emergencyId === emergencyId);
+  async function listPresence(filter) {
+    return (await readPresence(filter)).filter(({ socketId }) => !disconnecting.has(socketId));
+  }
+
+  async function connectedResponders(emergencyId) {
+    const responders = await listPresence({ emergencyId });
     return [...new Map(responders.map((volunteer) => [volunteer.userId, volunteer])).values()].map((volunteer) => ({
       volunteerUserId: volunteer.userId,
       volunteerSocketId: volunteer.socketId,
@@ -75,23 +78,30 @@ function registerRealtime(io) {
     }));
   }
 
-  function broadcastResponders(emergencyId) {
-    io.to([incidentRoom(emergencyId), "admins"]).emit("incident-responders", {
-      emergencyId,
-      responders: connectedResponders(emergencyId),
-    });
+  async function broadcastResponders(emergencyId) {
+    const responders = await connectedResponders(emergencyId);
+    io.to([incidentRoom(emergencyId), "admins"]).emit("incident-responders", { emergencyId, responders });
   }
 
-  function snapshot(incident) {
+  function dispatchState(incident) {
+    return {
+      saved: true,
+      attempted: incident.notifiedVolunteerIds.length,
+      notified: incident.responders.filter((responder) => responder.deliveredAt || responder.status === "ACCEPTED").length,
+      accepted: incident.responders.filter((responder) => responder.status === "ACCEPTED").length,
+    };
+  }
+
+  async function snapshot(incident) {
     return {
       emergencyId: incident.id,
       victimSocketId: incident.userId.toString(),
       lat: incident.lat,
       lon: incident.lon,
       status: incident.status,
-      notified: incident.notifiedVolunteerIds.length,
+      ...dispatchState(incident),
       time: incident.createdAt,
-      responders: connectedResponders(incident.id),
+      responders: await connectedResponders(incident.id),
     };
   }
 
@@ -106,96 +116,104 @@ function registerRealtime(io) {
     };
   }
 
-  function broadcastIncident(incident) {
-    io.to("admins").emit("admin-incident-updated", snapshot(incident));
+  async function broadcastIncident(incident) {
+    io.to("admins").emit("admin-incident-updated", await snapshot(incident));
+  }
+
+  async function broadcastDispatch(incident) {
+    io.to(incidentRoom(incident.id)).emit("alert-confirmed", { emergencyId: incident.id, ...dispatchState(incident) });
+    await broadcastIncident(incident);
   }
 
   function report(error) {
     console.error("Realtime operation failed:", error.name, error.code || "");
   }
 
-  function cancelTimer(timers, id) {
-    clearTimeout(timers.get(id));
-    timers.delete(id);
-  }
-
-  function setTimer(timers, id, delay, action) {
-    if (stopping || timers.has(id)) return;
-    timers.set(id, setTimeout(() => {
-      timers.delete(id);
-      action().catch(report);
-    }, delay));
-  }
-
-  function scheduleSearch(incident) {
-    if (incident.status !== "SEARCHING" || incident.currentRadius >= MAX_RADIUS) return;
-    const delay = incident.nextSearchAt ? Math.max(0, incident.nextSearchAt - Date.now()) : SEARCH_INTERVAL;
-    setTimer(searchTimers, incident.id, delay, async () => {
-      try {
-        const expanded = await Emergency.findOneAndUpdate(
-          {
-            _id: incident.id,
-            status: "SEARCHING",
-            currentRadius: incident.currentRadius,
-            $or: [{ nextSearchAt: { $lte: new Date() } }, { nextSearchAt: null }],
-          },
-          {
-            $inc: { currentRadius: 5, searchRound: 1 },
-            $set: { nextSearchAt: new Date(Date.now() + SEARCH_INTERVAL) },
-          },
-          { returnDocument: "after" },
-        );
-        if (expanded) await search(expanded);
-        else {
-          const current = await Emergency.findById(incident.id);
-          if (current) scheduleSearch(current);
-        }
-      } catch (error) {
-        report(error);
-        scheduleSearch({
-          id: incident.id,
-          status: incident.status,
-          currentRadius: incident.currentRadius,
-          nextSearchAt: new Date(Date.now() + SEARCH_INTERVAL),
-        });
-      }
-    });
-  }
-
   async function notifyVolunteer(incident, volunteer, replay = false) {
-    if (volunteer.emergencyId || !volunteers.has(volunteer.socketId)) return;
-    const distance = distanceKm(incident, volunteer);
-    if (distance > incident.currentRadius) return;
-
-    const result = await Emergency.findOneAndUpdate(
-      { _id: incident.id, status: "SEARCHING", notifiedVolunteerIds: { $ne: volunteer.userId } },
+    if (volunteer.emergencyId || distanceKm(incident, volunteer) > incident.currentRadius) return;
+    const now = new Date();
+    const query = { _id: incident.id, status: "SEARCHING", userId: { $ne: volunteer.userId } };
+    const scheduled = new Date(+now + DELIVERY_INTERVAL);
+    const added = await Emergency.findOneAndUpdate(
+      { ...query, notifiedVolunteerIds: { $ne: volunteer.userId } },
       {
         $addToSet: { notifiedVolunteerIds: volunteer.userId },
-        $push: { responders: { userId: volunteer.userId, status: "PENDING" } },
+        $push: { responders: { userId: volunteer.userId, status: "PENDING", nextDeliveryAt: scheduled } },
       },
       { returnDocument: "after" },
     );
-    const updated = result || (replay && await Emergency.findOne({
-      _id: incident.id,
-      status: "SEARCHING",
-      responders: { $elemMatch: { userId: volunteer.userId, status: { $in: ["PENDING", "CANCELLED"] } } },
-    }));
-    if (!updated || volunteers.get(volunteer.socketId) !== volunteer || volunteer.emergencyId) return;
-    io.to(volunteer.socketId).emit("incoming-alert", alertOf(updated, volunteer));
-    if (result && replay) broadcastIncident(result);
+    const queued = { userId: volunteer.userId, status: { $in: ["PENDING", "CANCELLED"] } };
+    const retry = !added && await Emergency.findOneAndUpdate({
+      ...query,
+      responders: { $elemMatch: {
+        ...queued,
+        $and: [
+          { $or: [{ deliveredAt: null }, { needsDelivery: true }] },
+          { $or: [{ nextDeliveryAt: null }, { nextDeliveryAt: { $lte: now } }] },
+        ],
+      } },
+    }, { $set: { "responders.$.nextDeliveryAt": scheduled } }, { returnDocument: "after" });
+    if (added || retry) {
+      io.to(volunteer.socketId).emit("incoming-alert", alertOf(added || retry, volunteer));
+    } else if (replay) {
+      const pending = await Emergency.findOne({ ...query, responders: { $elemMatch: queued } });
+      if (pending) io.to(volunteer.socketId).emit("incoming-alert", alertOf(pending, volunteer));
+    }
   }
 
-  async function search(incident, replay = false) {
-    scheduleSearch(incident);
-    const available = [...new Map([...volunteers.values()].map((vol) => [vol.userId, vol])).values()];
-    await Promise.all(available.map((volunteer) => notifyVolunteer(incident, volunteer, replay)));
-    const current = await Emergency.findById(incident.id);
-    if (current && OPEN.includes(current.status)) {
-      io.to(incidentRoom(incident.id)).emit("alert-confirmed", {
-        emergencyId: incident.id,
-        notified: current.notifiedVolunteerIds.length,
-      });
-      broadcastIncident(current);
+  async function search(incident) {
+    const margin = incident.currentRadius / 110;
+    const online = await listPresence({ emergencyId: null, lat: { $gte: incident.lat - margin, $lte: incident.lat + margin } });
+    const available = new Map();
+    for (const volunteer of online) {
+      const other = available.get(volunteer.userId);
+      if (!other || distanceKm(incident, volunteer) < distanceKm(incident, other)) {
+        available.set(volunteer.userId, volunteer);
+      }
+    }
+    await Promise.all([...available.values()].map((volunteer) => notifyVolunteer(incident, volunteer)));
+    const current = await Emergency.findOne({ _id: incident.id, status: { $in: OPEN } });
+    if (current) await broadcastDispatch(current);
+  }
+
+  async function dispatchDue() {
+    const now = new Date();
+    const due = await Emergency.find({
+      status: "SEARCHING", nextDispatchAt: { $lte: now },
+    }).select("_id").sort({ nextDispatchAt: 1 }).limit(100);
+    for (const { _id } of due) {
+      const dispatch = await Emergency.findOneAndUpdate(
+        { _id, status: "SEARCHING", nextDispatchAt: { $lte: now } },
+        { $set: { nextDispatchAt: new Date(+now + DELIVERY_INTERVAL) } },
+        { returnDocument: "after", timestamps: false },
+      );
+      if (!dispatch) continue;
+      const expanded = await Emergency.findOneAndUpdate(
+        { _id, status: "SEARCHING", currentRadius: { $lt: MAX_RADIUS }, nextSearchAt: { $lte: now } },
+        { $inc: { currentRadius: 5, searchRound: 1 }, $set: { nextSearchAt: new Date(+now + SEARCH_INTERVAL) } },
+        { returnDocument: "after" },
+      );
+      await search(expanded || dispatch);
+    }
+    const expired = await Emergency.find({
+      status: { $in: OPEN }, responders: { $elemMatch: { status: "ACCEPTED", leaseUntil: { $lte: now } } },
+    }).select("responders").limit(100);
+    for (const incident of expired) {
+      for (const responder of incident.responders) {
+        if (responder.status === "ACCEPTED" && responder.leaseUntil && responder.leaseUntil <= now) {
+          await removeAssignment(responder.userId.toString(), now);
+        }
+      }
+    }
+  }
+
+  async function tick() {
+    if (stopping || ticking) return;
+    ticking = true;
+    try {
+      await dispatchDue();
+    } finally {
+      ticking = false;
     }
   }
 
@@ -204,25 +222,21 @@ function registerRealtime(io) {
     if (userId) query.userId = userId;
     const incident = await Emergency.findOneAndUpdate(query, {
       $set: { status: "COMPLETED", completedAt: new Date() },
-      $unset: { activeKey: "", nextSearchAt: "" },
+      $unset: { activeKey: "", nextSearchAt: "", nextDispatchAt: "", publisherSocketId: "", publisherExpiresAt: "" },
     }, { returnDocument: "after" });
     if (!incident) {
       const existing = await Emergency.exists({ _id: id, ...(userId ? { userId } : {}) });
       return Boolean(existing);
     }
 
-    cancelTimer(searchTimers, id);
-    locationPublishers.delete(id);
     const payload = { emergencyId: id, time: incident.completedAt.toISOString() };
     const recipients = [incidentRoom(id), userRoom(incident.userId), ...incident.notifiedVolunteerIds.map(userRoom)];
     io.to(recipients).emit("emergency-stopped", payload);
     io.to("admins").emit("admin-emergency-ended", payload);
     io.in(incidentRoom(id)).socketsLeave(incidentRoom(id));
 
-    for (const volunteer of volunteers.values()) {
-      if (volunteer.emergencyId !== id) continue;
-      volunteer.emergencyId = null;
-      volunteer.isBusy = false;
+    await assignPresence({ emergencyId: id }, null);
+    for (const volunteer of await listPresence({ userId: { $in: incident.notifiedVolunteerIds.map(String) }, emergencyId: null })) {
       io.to("admins").emit("admin-volunteer-online", volunteer);
     }
     const responders = incident.responders.filter((item) => item.status === "ACCEPTED");
@@ -232,30 +246,46 @@ function registerRealtime(io) {
     return true;
   }
 
-  function releaseMission(userId) {
-    if (releasing.has(userId)) return releasing.get(userId);
-    const release = removeAssignment(userId).finally(() => releasing.delete(userId));
-    releasing.set(userId, release);
-    return release;
-  }
-
-  async function removeAssignment(userId) {
-    if ([...volunteers.values()].some((vol) => vol.userId === userId)) return;
-    const incident = await Emergency.findOneAndUpdate({
+  async function updateMissionLease(userId, leaseUntil, emergencyId, shorten = false) {
+    await Emergency.updateOne({
+      ...(emergencyId ? { _id: emergencyId } : {}),
       status: { $in: OPEN },
       responders: { $elemMatch: { userId, status: "ACCEPTED" } },
+    }, { [shorten ? "$min" : "$set"]: { "responders.$.leaseUntil": leaseUntil } }, { timestamps: false });
+  }
+
+  async function removeAssignment(userId, due) {
+    if ((await listPresence({ userId })).length) return;
+    const incident = await Emergency.findOneAndUpdate({
+      status: { $in: OPEN },
+      responders: { $elemMatch: { userId, status: "ACCEPTED", leaseUntil: { $lte: due } } },
     }, {
-      $set: { "responders.$.status": "CANCELLED", status: "SEARCHING" },
-    }, { returnDocument: "after" });
+      $set: {
+        "responders.$[assigned].status": "CANCELLED",
+        "responders.$[waiting].needsDelivery": true,
+        "responders.$[waiting].nextDeliveryAt": new Date(),
+        status: "SEARCHING",
+        nextDispatchAt: new Date(),
+      },
+      $pull: { acceptedVolunteerIds: userId },
+    }, {
+      returnDocument: "after",
+      arrayFilters: [
+        { "assigned.userId": userId, "assigned.status": "ACCEPTED", "assigned.leaseUntil": { $lte: due } },
+        { "waiting.status": { $in: ["PENDING", "CANCELLED"] } },
+      ],
+    });
     if (!incident) return;
     io.to(userRoom(userId)).emit("volunteer-mission-released", { emergencyId: incident.id });
     await User.updateOne({ _id: userId }, { $set: { volunteerAvailability: "AVAILABLE" } });
-    await search(incident, true);
+    await broadcastResponders(incident.id);
+    await broadcastDispatch(incident);
   }
 
   io.use(async (socket, next) => {
     try {
       const decoded = jwt.verify(socket.handshake.auth?.token, process.env.JWT_SECRET);
+      if (decoded.aud || !isId(decoded.id)) return next(new Error("Authentication required"));
       const user = await User.findById(decoded.id).select("name role");
       if (!user) return next(new Error("Authentication required"));
       socket.user = { id: user.id, name: user.name, role: user.role };
@@ -269,6 +299,13 @@ function registerRealtime(io) {
     const user = socket.user;
     socket.join(userRoom(user.id));
     let presenceVersion = 0;
+    let presenceWanted = false;
+    let presenceQueue = Promise.resolve();
+
+    function queuePresence(action) {
+      presenceQueue = presenceQueue.catch(report).then(action);
+      return presenceQueue;
+    }
 
     function handle(event, action) {
       socket.on(event, async (data, reply) => {
@@ -294,7 +331,6 @@ function registerRealtime(io) {
       });
       if (incident) {
         socket.join(incidentRoom(incident.id));
-        scheduleSearch(incident);
       }
       return incident;
     }
@@ -303,43 +339,44 @@ function registerRealtime(io) {
       const incident = await Emergency.findOne({ userId: user.id, status: { $in: OPEN } });
       if (incident) {
         socket.join(incidentRoom(incident.id));
-        scheduleSearch(incident);
       }
-      return { success: true, incident: incident ? snapshot(incident) : null };
+      return { success: true, incident: incident ? await snapshot(incident) : null };
     });
 
     handle("resume-emergency", async ({ emergencyId, asVolunteer }) => {
       const incident = await joinActiveIncident(emergencyId, asVolunteer);
-      return { success: true, incident: incident ? snapshot(incident) : null };
+      return { success: true, incident: incident ? await snapshot(incident) : null };
     });
 
-    socket.on("admin-online", () => {
+    socket.on("admin-online", async () => {
       if (user.role !== "admin") return;
-      socket.join("admins");
-      for (const volunteer of volunteers.values()) socket.emit("admin-volunteer-online", volunteer);
-      Emergency.find({ status: { $in: OPEN } }).then((incidents) => {
-        for (const incident of incidents) socket.emit("admin-new-alert", snapshot(incident));
-      }).catch(report);
+      try {
+        socket.join("admins");
+        for (const volunteer of await listPresence()) socket.emit("admin-volunteer-online", volunteer);
+        const incidents = await Emergency.find({ status: { $in: OPEN } });
+        for (const incident of incidents) socket.emit("admin-new-alert", await snapshot(incident));
+      } catch (error) {
+        report(error);
+      }
     });
 
     handle("sync-admin", async () => {
       if (user.role !== "admin") return { success: false, message: "Admin access required." };
       socket.join("admins");
       const incidents = await Emergency.find({ status: { $in: OPEN } }).sort({ createdAt: -1 });
-      return { success: true, incidents: incidents.map(snapshot), volunteers: [...volunteers.values()] };
+      return { success: true, incidents: await Promise.all(incidents.map(snapshot)), volunteers: await listPresence() };
     });
 
-    handle("volunteer-online", async (data) => {
+    handle("volunteer-online", (data) => queuePresence(async () => {
       const location = coordinates(data);
       if (!canRespond(user) || !location) return { success: false, message: "A volunteer account and valid GPS location are required." };
       const version = ++presenceVersion;
-      await releasing.get(user.id);
+      presenceWanted = true;
       const mission = await Emergency.findOne({
         status: { $in: OPEN },
         responders: { $elemMatch: { userId: user.id, status: "ACCEPTED" } },
       });
       if (!socket.connected || presenceVersion !== version) return { success: false, message: "Volunteer presence changed." };
-      cancelTimer(disconnectTimers, user.id);
       const volunteer = {
         ...location,
         name: typeof data.name === "string" && data.name.trim() ? data.name.trim().slice(0, 100) : user.name,
@@ -348,12 +385,16 @@ function registerRealtime(io) {
         isBusy: Boolean(mission),
         emergencyId: mission?.id || null,
       };
-      volunteers.set(socket.id, volunteer);
+      await upsertPresence(volunteer);
+      if (!socket.connected || presenceVersion !== version) {
+        if (!socket.connected || !presenceWanted) await deletePresence(socket.id);
+        return { success: false, message: "Volunteer presence changed." };
+      }
       io.to("admins").emit("admin-volunteer-online", volunteer);
       if (mission) {
         socket.join(incidentRoom(mission.id));
-        scheduleSearch(mission);
-        broadcastResponders(mission.id);
+        await updateMissionLease(user.id, new Date(Date.now() + MISSION_LEASE), mission.id);
+        await broadcastResponders(mission.id);
       } else {
         const searching = await Emergency.find({ status: "SEARCHING" });
         await Promise.all(searching.map((incident) => notifyVolunteer(incident, volunteer, true)));
@@ -375,40 +416,64 @@ function registerRealtime(io) {
         if (volunteer.emergencyId) socket.leave(incidentRoom(volunteer.emergencyId));
         volunteer.emergencyId = activeId;
         volunteer.isBusy = Boolean(active);
+        await assignPresence({ socketId: socket.id }, activeId);
         if (active) {
           socket.join(incidentRoom(activeId));
-          broadcastResponders(activeId);
+          await updateMissionLease(user.id, new Date(Date.now() + MISSION_LEASE), activeId);
+          await broadcastResponders(activeId);
         }
         io.to("admins").emit("admin-volunteer-online", volunteer);
       }
       return {
         success: true,
         alerts: pending.filter((incident) => incident.id !== activeId).map((incident) => alertOf(incident, volunteer)),
-        mission: active ? snapshot(active) : null,
+        mission: active ? await snapshot(active) : null,
       };
-    });
+    }));
 
-    function offline() {
+    async function offline(immediate = false) {
       presenceVersion += 1;
-      const volunteer = volunteers.get(socket.id);
-      if (!volunteer) return;
-      volunteers.delete(socket.id);
+      presenceWanted = false;
+      const [volunteer] = await readPresence({ socketId: socket.id });
+      await deletePresence(socket.id);
       io.to("admins").emit("admin-volunteer-offline", { socketId: socket.id });
-      if (volunteer.emergencyId) {
+      if (volunteer?.emergencyId) {
         socket.leave(incidentRoom(volunteer.emergencyId));
-        broadcastResponders(volunteer.emergencyId);
-        setTimer(disconnectTimers, user.id, SEARCH_INTERVAL, () => releaseMission(user.id));
+        await broadcastResponders(volunteer.emergencyId);
+      }
+      if (canRespond(user) && !(await listPresence({ userId: user.id })).length) {
+        const due = new Date(Date.now() + (immediate ? 0 : SEARCH_INTERVAL));
+        await updateMissionLease(user.id, due, undefined, true);
+        if (immediate) await removeAssignment(user.id, due);
       }
     }
 
     handle("volunteer-offline", async () => {
       if (!canRespond(user)) return { success: false };
-      offline();
-      cancelTimer(disconnectTimers, user.id);
-      await releaseMission(user.id);
+      await queuePresence(() => offline(true));
       return { success: true };
     });
-    socket.on("disconnect", offline);
+    socket.on("disconnect", () => {
+      if (stopping) return;
+      disconnecting.add(socket.id);
+      queuePresence(() => offline()).catch(report).finally(() => disconnecting.delete(socket.id));
+      Emergency.updateMany({ publisherSocketId: socket.id }, {
+        $unset: { publisherSocketId: "", publisherExpiresAt: "" },
+      }, { timestamps: false }).catch(report);
+    });
+
+    handle("volunteer-alert-received", async ({ emergencyId }) => {
+      if (!canRespond(user) || !isId(emergencyId)) return { success: false };
+      const delivered = await Emergency.findOneAndUpdate({
+        _id: emergencyId, status: "SEARCHING",
+        responders: { $elemMatch: { userId: user.id, $or: [{ deliveredAt: null }, { needsDelivery: true }] } },
+      }, {
+        $set: { "responders.$.deliveredAt": new Date() },
+        $unset: { "responders.$.needsDelivery": "" },
+      }, { returnDocument: "after" });
+      if (delivered) await broadcastDispatch(delivered);
+      return { success: Boolean(delivered || await Emergency.exists({ _id: emergencyId, "responders.userId": user.id })) };
+    });
 
     handle("sos-alert", async (data) => {
       const location = coordinates(data);
@@ -420,7 +485,8 @@ function registerRealtime(io) {
           { activeKey: user.id },
           { $setOnInsert: {
             userId: user.id, ...location, status: "SEARCHING", currentRadius: 5,
-            nextSearchAt: new Date(Date.now() + SEARCH_INTERVAL),
+            nextSearchAt: new Date(Date.now() + SEARCH_INTERVAL), nextDispatchAt: new Date(),
+            publisherSocketId: socket.id, publisherExpiresAt: new Date(Date.now() + LOCATION_HANDOFF_INTERVAL),
           } },
           { returnDocument: "after", upsert: true, includeResultMetadata: true },
         );
@@ -428,10 +494,9 @@ function registerRealtime(io) {
         created = !result.lastErrorObject.updatedExisting;
       }
 
-      const state = snapshot(incident);
       socket.join(incidentRoom(incident.id));
+      const state = await snapshot(incident);
       if (created) {
-        locationPublishers.set(incident.id, { socketId: socket.id, updatedAt: Date.now() });
         io.in(userRoom(user.id)).socketsJoin(incidentRoom(incident.id));
         io.to(userRoom(user.id)).emit("owner-incident-started", state);
         socket.emit("alert-confirmed", state);
@@ -439,12 +504,12 @@ function registerRealtime(io) {
       } else {
         socket.emit("existing-emergency-restored", state);
       }
-      if (incident.status === "SEARCHING") search(incident).catch(report);
+      tick().catch(report);
       return { success: true, incident: state };
     });
 
     handle("volunteer-responding", async (data) => {
-      const volunteer = volunteers.get(socket.id);
+      const [volunteer] = await listPresence({ socketId: socket.id });
       const location = coordinates(data);
       const reject = (message) => {
         socket.emit("emergency-error", { message });
@@ -453,17 +518,14 @@ function registerRealtime(io) {
       if (!canRespond(user) || !volunteer || !location || !isId(data.emergencyId)) {
         return reject("Go online with a valid location before accepting an alert.");
       }
-      if (accepting.has(user.id)) return reject("A response is already being processed.");
-      accepting.add(user.id);
       try {
-        const mission = await Emergency.findOne({
+        let mission = await Emergency.findOne({
           status: { $in: OPEN },
           responders: { $elemMatch: { userId: user.id, status: "ACCEPTED" } },
         });
         if (mission && mission.id !== data.emergencyId) return reject("You already have an active mission.");
         let incident = mission;
         if (!incident) {
-          if (volunteers.get(socket.id) !== volunteer) return reject("Volunteer presence changed.");
           const userId = new mongoose.Types.ObjectId(user.id);
           const accepted = { $size: { $filter: {
             input: "$responders", as: "responder", cond: { $eq: ["$$responder.status", "ACCEPTED"] },
@@ -476,28 +538,36 @@ function registerRealtime(io) {
             $expr: { $lt: [accepted, MAX_RESPONDERS] },
           }, [{ $set: {
             status: { $cond: [{ $gte: [accepted, MAX_RESPONDERS - 1] }, "ACTIVE", "SEARCHING"] },
+            acceptedVolunteerIds: { $setUnion: [{ $ifNull: ["$acceptedVolunteerIds", []] }, [userId]] },
             responders: { $map: {
               input: "$responders",
               as: "responder",
               in: { $cond: [
                 { $eq: ["$$responder.userId", userId] },
-                { $mergeObjects: ["$$responder", { status: "ACCEPTED", respondedAt: new Date() }] },
+                { $mergeObjects: ["$$responder", { status: "ACCEPTED", respondedAt: new Date(), leaseUntil: new Date(Date.now() + MISSION_LEASE) }] },
                 "$$responder",
               ] },
             } },
           } }], { returnDocument: "after", updatePipeline: true });
+          if (!incident) {
+            mission = await Emergency.findOne({
+              _id: data.emergencyId, status: { $in: OPEN },
+              responders: { $elemMatch: { userId, status: "ACCEPTED" } },
+            });
+            incident = mission;
+          }
         }
         if (!incident) return reject("This alert is closed, full, or no longer assigned to you.");
 
-        const connections = [...volunteers.values()].filter((item) => item.userId === user.id);
+        const connections = await listPresence({ userId: user.id });
         if (!connections.length) {
-          if (socket.connected) await releaseMission(user.id);
-          else setTimer(disconnectTimers, user.id, SEARCH_INTERVAL, () => releaseMission(user.id));
           return reject("Volunteer presence changed. Reconnect to check your assignment.");
         }
         if (!mission) {
           User.updateOne({ _id: user.id }, { $set: { volunteerAvailability: "BUSY" } }).catch(report);
         }
+        await assignPresence({ userId: user.id }, incident.id);
+        await setPresenceLocation(socket.id, location);
         for (const presence of connections) {
           presence.isBusy = true;
           presence.emergencyId = incident.id;
@@ -506,7 +576,6 @@ function registerRealtime(io) {
         }
         Object.assign(volunteer, location);
         if (incident.status === "ACTIVE") {
-          cancelTimer(searchTimers, incident.id);
           const pending = incident.responders.filter((item) => ["PENDING", "CANCELLED"].includes(item.status));
           if (pending.length) {
             io.to(pending.map((item) => userRoom(item.userId))).emit("alert-unavailable", { emergencyId: incident.id });
@@ -518,14 +587,15 @@ function registerRealtime(io) {
             volunteerSocketId: socket.id, ...location,
           };
           io.to([incidentRoom(incident.id), "admins"]).emit("volunteer-accepted", notice);
-          const assignment = snapshot(incident);
+          const assignment = await snapshot(incident);
           io.to(connections.map((presence) => presence.socketId)).emit("volunteer-mission", assignment);
-          broadcastResponders(incident.id);
-          broadcastIncident(incident);
+          await broadcastResponders(incident.id);
+          await broadcastDispatch(incident);
         }
-        return { success: true, mission: snapshot(incident) };
-      } finally {
-        accepting.delete(user.id);
+        return { success: true, mission: await snapshot(incident) };
+      } catch (error) {
+        if (error.code === 11000) return reject("You already have an active mission.");
+        throw error;
       }
     });
 
@@ -533,44 +603,32 @@ function registerRealtime(io) {
       const location = coordinates(data);
       if (!location || !isId(data.emergencyId) || !socket.rooms.has(incidentRoom(data.emergencyId))) return;
       const id = data.emergencyId;
-      const write = (locationWrites.get(id) || Promise.resolve()).catch(report).then(async () => {
-        if (!socket.connected || !socket.rooms.has(incidentRoom(id))) return;
-        const publisher = locationPublishers.get(id);
-        if (publisher && publisher.socketId !== socket.id && io.sockets.sockets.has(publisher.socketId)
-          && Date.now() - publisher.updatedAt < LOCATION_HANDOFF_INTERVAL) return;
-        const incident = await Emergency.findOneAndUpdate(
-          { _id: id, userId: user.id, status: { $in: OPEN } },
-          { $set: location },
-          { returnDocument: "after", timestamps: false },
-        );
-        if (!incident || !socket.rooms.has(incidentRoom(id))) return;
-        locationPublishers.set(id, { socketId: socket.id, updatedAt: Date.now() });
-        socket.to(incidentRoom(id)).emit("victim-location-update", { ...location, emergencyId: id });
-        broadcastIncident(incident);
-      });
-      locationWrites.set(id, write);
-      try {
-        await write;
-      } finally {
-        if (locationWrites.get(id) === write) locationWrites.delete(id);
-      }
+      const now = new Date();
+      const incident = await Emergency.findOneAndUpdate({
+        _id: id, userId: user.id, status: { $in: OPEN },
+        $or: [{ publisherSocketId: socket.id }, { publisherExpiresAt: null }, { publisherExpiresAt: { $lte: now } }],
+      }, { $set: {
+        ...location, publisherSocketId: socket.id, publisherExpiresAt: new Date(+now + LOCATION_HANDOFF_INTERVAL),
+      } }, { returnDocument: "after", timestamps: false });
+      if (!incident || !socket.connected || !socket.rooms.has(incidentRoom(id))) return;
+      socket.to(incidentRoom(id)).emit("victim-location-update", { ...location, emergencyId: id });
+      await broadcastIncident(incident);
     });
 
     handle("volunteer-location-update", async (data) => {
       const location = coordinates(data);
-      const volunteer = volunteers.get(socket.id);
-      if (!location || !canRespond(user) || !volunteer) return;
-      if (!volunteer.emergencyId && !data.emergencyId) {
-        Object.assign(volunteer, location);
-        io.to("admins").emit("admin-volunteer-online", volunteer);
+      if (!location || !canRespond(user)) return;
+      const volunteer = await setPresenceLocation(socket.id, location);
+      if (!volunteer) {
+        if (presenceWanted) socket.emit("volunteer-presence-expired");
         return;
       }
-      if (!volunteer.emergencyId || volunteer.emergencyId !== data.emergencyId) return;
-      if (!socket.rooms.has(incidentRoom(data.emergencyId))) return;
-      Object.assign(volunteer, location);
       io.to("admins").emit("admin-volunteer-online", volunteer);
-      socket.to(incidentRoom(data.emergencyId)).emit("volunteer-location-update", {
-        ...location, emergencyId: data.emergencyId, volunteerSocketId: socket.id, volunteerUserId: user.id,
+      const id = volunteer.emergencyId;
+      if (!id || id !== data.emergencyId || !socket.rooms.has(incidentRoom(id))) return;
+      await updateMissionLease(user.id, new Date(Date.now() + MISSION_LEASE), id);
+      socket.to(incidentRoom(id)).emit("volunteer-location-update", {
+        ...location, emergencyId: id, volunteerSocketId: socket.id, volunteerUserId: user.id,
       });
     });
 
@@ -609,23 +667,26 @@ function registerRealtime(io) {
   return {
     resolveEmergency,
     async restoreSearches() {
-      const incidents = await Emergency.find({ status: { $in: OPEN } });
-      for (const incident of incidents) {
-        for (const responder of incident.responders) {
-          if (responder.status !== "ACCEPTED") continue;
-          const userId = responder.userId.toString();
-          if (![...volunteers.values()].some((volunteer) => volunteer.userId === userId)) {
-            setTimer(disconnectTimers, userId, SEARCH_INTERVAL, () => releaseMission(userId));
-          }
-        }
+      const now = new Date();
+      await Promise.all([
+        Emergency.updateMany({ status: "SEARCHING", nextDispatchAt: null }, [{
+          $set: { nextDispatchAt: now, nextSearchAt: { $ifNull: ["$nextSearchAt", now] } },
+        }], { timestamps: false, updatePipeline: true }),
+        Emergency.updateMany({
+          status: { $in: OPEN }, responders: { $elemMatch: { status: "ACCEPTED", leaseUntil: null } },
+        }, { $set: { "responders.$[responder].leaseUntil": new Date(+now + MISSION_LEASE) } }, {
+          arrayFilters: [{ "responder.status": "ACCEPTED", "responder.leaseUntil": null }], timestamps: false,
+        }),
+      ]);
+      await tick();
+      if (!worker && !stopping) {
+        worker = setInterval(() => tick().catch(report), 1000);
+        worker.unref();
       }
-      await Promise.all(incidents.filter((incident) => incident.status === "SEARCHING").map((incident) => search(incident)));
     },
     stop() {
       stopping = true;
-      for (const timer of [...searchTimers.values(), ...disconnectTimers.values()]) clearTimeout(timer);
-      searchTimers.clear();
-      disconnectTimers.clear();
+      clearInterval(worker);
     },
   };
 }

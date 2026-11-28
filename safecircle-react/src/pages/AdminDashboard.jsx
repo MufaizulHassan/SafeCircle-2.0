@@ -116,10 +116,10 @@ export default function AdminDashboard() {
       if (pending) pending.push(() => apply(data));
       else apply(data);
     };
-    const refresh = async () => {
+    const refresh = async (quiet) => {
       const events = [];
       pending = events;
-      setConnectionState("syncing");
+      if (quiet !== true) setConnectionState("syncing");
       try {
         const result = await requestSocket("sync-admin");
         if (pending !== events) return;
@@ -170,9 +170,13 @@ export default function AdminDashboard() {
     socket.on("connect_error", disconnected);
     if (socket.connected) refresh();
     else connectSocket();
+    const reconcile = setInterval(() => {
+      if (socket.connected && !pending) refresh(true);
+    }, 30_000);
 
     return () => {
       pending = null;
+      clearInterval(reconcile);
       for (const [event, listen] of Object.entries(events)) socket.off(event, listen);
       socket.off("connect", refresh);
       socket.off("disconnect", disconnected);
@@ -335,7 +339,7 @@ export default function AdminDashboard() {
                         <div>
                           <div className="vd-alert-title">Emergency incident</div>
                           <div className="vd-alert-meta">
-                            {alert.notified} volunteer(s) dispatched · Lat {alert.lat?.toFixed(4)}, Lon {alert.lon?.toFixed(4)}
+                            {alert.notified} device receipt(s) · Lat {alert.lat?.toFixed(4)}, Lon {alert.lon?.toFixed(4)}
                           </div>
                         </div>
                       </div>

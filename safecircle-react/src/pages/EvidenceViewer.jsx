@@ -1,81 +1,75 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useSelector } from "react-redux";
 import { apiFetch } from "../api/fetch";
+import { accountId, evidenceRequest } from "../evidence/request";
+import DeviceEvidence from "../evidence/DeviceEvidence";
 
 
 export default function EvidenceViewer() {
   const { token, user } = useSelector((state) => state.auth);
+  return <EvidenceVault key={accountId(user)} token={token} user={user} />;
+}
+
+function EvidenceVault({ token, user }) {
   const [evidence, setEvidence] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState(false);
   const [selected, setSelected] = useState(null);
   const [videoUrl, setVideoUrl] = useState(null);
   const [videoLoading, setVideoLoading] = useState(false);
   const [videoError, setVideoError] = useState(false);
-  const videoRef = useRef(null);
-  // Track blob URLs to revoke them
-  const prevBlobUrl = useRef(null);
+  const [downloading, setDownloading] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+
+  const ownerId = accountId(user);
+  const loadEvidence = useCallback(async (signal) => {
+    const timeout = AbortSignal.timeout(10_000);
+    try {
+      const data = await evidenceRequest(ownerId)("/api/evidence", {
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+      if (signal?.aborted) return;
+      if (!Array.isArray(data.evidence)) throw new Error("Invalid evidence list");
+      setEvidence(data.evidence);
+      setSelected((current) => data.evidence.some((item) => item._id === current?._id) ? current : data.evidence[0] || null);
+      setListError(false);
+    } catch {
+      if (!signal?.aborted) setListError(true);
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, [ownerId]);
 
   useEffect(() => {
-    const load = async () => {
-      try {
-        const res = await apiFetch("/api/evidence", { headers: { Authorization: `Bearer ${token}` } });
-        const data = await res.json();
-        if (data.success) {
-          setEvidence(data.evidence);
-          if (data.evidence.length > 0) setSelected(data.evidence[0]);
-        }
-      } catch (err) {
-        console.warn("Failed to load evidence:", err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    if (token) load();
-  }, [token]);
+    if (!ownerId || !token) return;
+    const controller = new AbortController();
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) return loadEvidence(controller.signal);
+    });
+    return () => controller.abort();
+  }, [ownerId, token, loadEvidence]);
 
-  // Fetch video as blob when selected changes — works across origins
   const loadVideo = useCallback(async (item, signal) => {
-    if (!item) { setVideoUrl(null); setVideoLoading(false); return; }
-    setVideoLoading(true);
+    setVideoUrl(null);
     setVideoError(false);
-    // Revoke previous blob
-    if (prevBlobUrl.current) {
-      URL.revokeObjectURL(prevBlobUrl.current);
-      prevBlobUrl.current = null;
-    }
+    if (!item) return;
+    setVideoLoading(true);
     try {
-      const res = await apiFetch(`/api/evidence/${item._id}/file`, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal,
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
-      if (signal.aborted) return;
-      const url = URL.createObjectURL(blob);
-      prevBlobUrl.current = url;
-      setVideoUrl(url);
-    } catch (err) {
-      if (signal.aborted) return;
-      console.warn("Video load failed:", err);
-      setVideoError(true);
-      setVideoUrl(null);
+      const { path } = await evidenceRequest(ownerId)(`/api/evidence/${item._id}/playback`, { method: "POST", signal });
+      if (!signal.aborted) setVideoUrl(`${import.meta.env.VITE_API_URL || ""}${path}`);
+    } catch {
+      if (!signal.aborted) setVideoError(true);
     } finally {
       if (!signal.aborted) setVideoLoading(false);
     }
-  }, [token]);
+  }, [ownerId]);
 
   useEffect(() => {
     const controller = new AbortController();
     // eslint-disable-next-line react-hooks/set-state-in-effect
     loadVideo(selected, controller.signal);
-    return () => {
-      controller.abort();
-      if (prevBlobUrl.current) {
-        URL.revokeObjectURL(prevBlobUrl.current);
-        prevBlobUrl.current = null;
-      }
-    };
-  }, [selected, loadVideo]);
+    return () => controller.abort();
+  }, [selected, loadVideo, retryCount]);
 
   const handleDelete = async (id) => {
     if (!confirm("Delete this recording permanently?")) return;
@@ -89,6 +83,20 @@ export default function EvidenceViewer() {
       setSelected((current) => current?._id === id ? remaining[0] || null : current);
     } catch (error) {
       alert(error.message);
+    }
+  };
+
+  const handleDownload = async (id) => {
+    setDownloading(true);
+    try {
+      const { path } = await evidenceRequest(ownerId)(`/api/evidence/${id}/playback`, { method: "POST" });
+      const link = document.createElement("a");
+      link.href = `${import.meta.env.VITE_API_URL || ""}${path}&download=1`;
+      link.click();
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      setDownloading(false);
     }
   };
 
@@ -118,7 +126,7 @@ export default function EvidenceViewer() {
   };
 
   const formatCoords = (lat, lon) => {
-    if (!lat || !lon) return null;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
     return `${Number(lat).toFixed(4)}°N, ${Number(lon).toFixed(4)}°E`;
   };
 
@@ -138,17 +146,6 @@ export default function EvidenceViewer() {
 
   const currentIndex = selected ? evidence.findIndex((e) => e._id === selected._id) : -1;
 
-  if (loading) {
-    return (
-      <div className="home-page">
-        <div className="ev-loading">
-          <div className="ev-loading-spinner"></div>
-          <p>Loading evidence vault...</p>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="home-page ev-page">
 
@@ -166,7 +163,16 @@ export default function EvidenceViewer() {
         </div>
       </div>
 
-      {evidence.length === 0 ? (
+      {ownerId && <DeviceEvidence key={ownerId} ownerId={ownerId} onSynced={loadEvidence} />}
+
+      {loading ? (
+        <div className="ev-loading" role="status">Loading server recordings…</div>
+      ) : listError ? (
+        <div className="card ev-empty">
+          <p>Server recordings could not be loaded.</p>
+          <button className="ev-retry-btn" onClick={() => loadEvidence()}>Retry</button>
+        </div>
+      ) : evidence.length === 0 ? (
         <div className="card ev-empty">
           <div className="ev-empty-icon">📁</div>
           <h2>No Evidence Recorded</h2>
@@ -188,11 +194,11 @@ export default function EvidenceViewer() {
                   <div className="ev-player-overlay">
                     <div className="ev-error-icon">⚠️</div>
                     <p>Failed to load recording</p>
-                    <button className="ev-retry-btn" onClick={() => loadVideo(selected)}>Retry</button>
+                    <button className="ev-retry-btn" onClick={() => setRetryCount((count) => count + 1)}>Retry</button>
                   </div>
                 ) : videoUrl ? (
                   <video
-                    ref={videoRef}
+                    onError={() => setVideoError(true)}
                     src={videoUrl}
                     controls
                     autoPlay
@@ -207,7 +213,7 @@ export default function EvidenceViewer() {
                 <div className="ev-player-info">
                   <div className="ev-player-details">
                     <h2 className="ev-player-title">
-                      Evidence Recording
+                      {selected.complete === false ? "Recovered recording" : "Evidence Recording"}
                       <span className="ev-player-id">#{selected._id?.slice(-6).toUpperCase()}</span>
                       {evidence.length > 1 && (
                         <span className="ev-player-pos">{currentIndex + 1} of {evidence.length}</span>
@@ -241,13 +247,14 @@ export default function EvidenceViewer() {
                         <button className="ev-nav-btn" onClick={() => handlePrevNext("next")} title="Next">▶</button>
                       </div>
                     )}
-                    <a
-                      href={videoUrl || "#"}
-                      download={`evidence-${selected._id?.slice(-6)}.webm`}
+                    <button
+                      type="button"
+                      disabled={downloading}
+                      onClick={() => handleDownload(selected._id)}
                       className="ev-action-btn ev-action-btn--download"
                     >
                       ⬇ Download
-                    </a>
+                    </button>
                     <button
                       className="ev-action-btn ev-action-btn--delete"
                       onClick={() => handleDelete(selected._id)}

@@ -152,6 +152,14 @@ For the first admin, register the account normally and verify its ownership thro
 
 Run `npm test` from the `server` directory with `TEST_MONGO_URI` pointing to a disposable local MongoDB instance. The tests use a temporary database and clean it up.
 
+## Evidence and multi-instance deployment
+
+- The browser saves recording chunks to IndexedDB as they arrive. The Evidence Vault can recover a draft after interruption, retry an upload, and download the device copy. Keep the same browser profile and account to recover it. The upload limit is 200 MiB per recording. Staged upload parts expire after seven days. A retry can start again from the device copy when staging has expired.
+- Server recordings use private GridFS storage. Playback links are valid for ten minutes and cover one recording. Views, downloads, and completed deletions are audited. Avoid logging playback query strings at the proxy. Authorized deletion from the server and removal of a device copy are separate actions.
+- `EVIDENCE_RETENTION_DAYS` defaults to `0`, which keeps server recordings until an authorized user deletes them. Set a positive number to opt into automatic deletion of recordings older than that many days. Configure backup retention separately.
+- Before running two or more backends, set `SOCKET_ADAPTER=mongo` on each backend and point them to the same MongoDB replica set or sharded cluster. Use the same session signing secret and configure load-balancer affinity for Socket.IO HTTP polling. The default `memory` adapter is for a single backend. Volunteer presence, SOS delivery retries, and mission assignment are persisted in MongoDB.
+- Use `/readyz` to route traffic to backends that can reach MongoDB and `/healthz` for a process liveness probe. Run the integration suite with a local MongoDB replica set to include the two-backend test.
+
 ## ✨ Author
 
 Built with ❤️ as a **real-world safety system** project.
