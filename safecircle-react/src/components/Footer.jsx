@@ -4,23 +4,16 @@ export default function Footer() {
       <div className="footer-content">
         <div className="footer-brand-section">
           <span className="footer-brand">
-            <span className="brand-dot" aria-hidden="true"></span>
-            SAFECIRCLE <span className="footer-version">2.0</span>
+            SafeCircle
           </span>
           <span className="footer-tagline">
-            Community-powered safety network with instant dispatch & encrypted evidence capture.
+            Community emergency response
           </span>
-        </div>
-
-        <div className="footer-status-pill">
-          <span className="footer-status-dot"></span>
-          <span>MESH NETWORK ACTIVE</span>
         </div>
 
         <div className="footer-meta">
-          <span className="footer-badge">🛡️ 256-Bit Encrypted</span>
           <span className="footer-copyright">
-            &copy; {new Date().getFullYear()} SafeCircle. All rights reserved.
+            &copy; {new Date().getFullYear()} SafeCircle
           </span>
         </div>
       </div>

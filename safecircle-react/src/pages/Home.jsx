@@ -44,7 +44,7 @@ function haversineKm(lat1, lon1, lat2, lon2) {
 export default function Home() {
   const token = useSelector((state) => state.auth.token);
 
-  const [statusMessage, setStatusMessage] = useState("System ready. In real deployment, this will connect to live APIs.");
+  const [statusMessage, setStatusMessage] = useState("No active emergency.");
   const [alertActive, setAlertActive] = useState(false);
   const [alertPending, setAlertPending] = useState(false);
   const [captureState, setCaptureState] = useState("idle");
@@ -494,145 +494,123 @@ export default function Home() {
   };
 
   return (
-    <div className="home-page">
-      {/* ===== EMERGENCY CARD ===== */}
-      <div className={`card main-card ${alertActive ? "main-card--active" : ""}`}>
-        <div className="card-top-pill">
-          <span className={`status-beacon ${alertActive ? "status-beacon--danger" : "status-beacon--standby"}`}></span>
-          <span>{alertActive ? "🚨 EMERGENCY PROTOCOL ACTIVE" : "RAPID RESPONSE NETWORK READY"}</span>
+    <div className="home-page safety-page">
+      <header className="safety-page-heading">
+        <div>
+          <h1>Safety center</h1>
+          <p>Send an SOS and follow your response in one place.</p>
         </div>
+        <span className={`safety-state${alertActive ? " safety-state--active" : alertPending ? " safety-state--pending" : ""}`}>
+          <span aria-hidden="true" />
+          {alertActive ? "Active emergency" : alertPending ? "Sending alert" : "On standby"}
+        </span>
+      </header>
 
-        <div className="card-header">
-          <h1>Emergency Safety Button</h1>
-          <p>
-            If you ever feel unsafe, tap the emergency button. SafeCircle will instantly capture your
-            live coordinates, start evidence recording, and notify nearby community volunteers.
-          </p>
-        </div>
-
-        {/* SOS Button With Outer Radar Rings */}
-        <div className="button-wrapper">
-          <div className={`sos-pulse-layer ${alertActive ? "sos-pulse-layer--active" : ""}`}></div>
-          <button
-            id="alertButton"
-            className={`alert-button ${alertActive ? "alert-button--active" : ""}`}
-            onClick={handleAlert}
-            disabled={alertActive || alertPending}
-            aria-label="Emergency SOS trigger button"
-          >
-            <span className="alert-content">
-              <span className="alert-icon" aria-hidden="true">🆘</span>
-              <span className="alert-text">{alertActive ? "ALERT SENT" : alertPending ? "SENDING" : "TAP TO ALERT"}</span>
-              <span className="alert-subtext">{alertActive ? "SERVER CONFIRMED" : "ONE-TAP DISPATCH"}</span>
-            </span>
-          </button>
-        </div>
-
-        <div className="emergency-instruction-tag">
-          <span className="instruction-dot"></span>
-          <span>An SOS shares your GPS location with nearby responders and requests camera and microphone access.</span>
-        </div>
-
-        {/* Status Messages & Telemetry */}
-        {statusMessage && (
-          <div className={`status-message-box ${alertActive ? "status-message-box--active" : ""}`}>
-            <span className="status-msg-icon">{alertActive ? "🚨" : "🛡️"}</span>
-            <span className="status-msg-text">{statusMessage}</span>
+      <div className="safety-console">
+        <section className={`card safety-alert-panel${alertActive ? " safety-alert-panel--active" : ""}`} aria-labelledby="sos-title">
+          <div className="safety-panel-heading">
+            <h2 id="sos-title">Emergency alert</h2>
+            <p>Share your location with nearby volunteers.</p>
           </div>
-        )}
 
-        {/* AI Severity Indicator */}
-        {severity && (
-          <div className={`severity-badge severity-${severity}`}>
-            <span className="severity-icon">🧠</span>
-            <span>AI Incident Severity: <strong>{severity.toUpperCase()}</strong></span>
-          </div>
-        )}
-
-        {/* Responder Distance Banner */}
-        {distanceRemaining !== null && (
-          <div className="status-message-box status-message-box--responder">
-            <span className="status-msg-icon">🏃‍♂️</span>
-            <span className="status-msg-text">
-              <strong>{respondingVolunteer}</strong> is en route — <strong>{distanceRemaining} km</strong> away
-            </span>
-            <span className="responder-badge">RESPONDING</span>
-          </div>
-        )}
-
-        {/* Force Stop Control */}
-        {alertActive && (
-          <div className="force-stop-wrapper">
-            <button className="force-stop-btn" onClick={handleForceStop}>
-              <span className="force-stop-icon">🔒</span>
-              <span>STOP RECORDING & END ALERT</span>
+          <div className={`safety-action${alertActive ? " safety-action--active" : ""}`}>
+            <button
+              id="alertButton"
+              className="safety-sos-button"
+              type="button"
+              onClick={handleAlert}
+              disabled={alertActive || alertPending}
+            >
+              <span className="safety-sos-label">SOS</span>
+              <span>{alertActive ? "Alert sent" : alertPending ? "Sending…" : "Send alert"}</span>
             </button>
-            {captureState === "idle" && (
-              <button type="button" className="secondary-btn" onClick={() => {
-                startRecording();
-                startTranscription();
-              }}>
-                Start recording
-              </button>
-            )}
-            <p className="force-stop-hint">Requires your secret account password to prevent unauthorized termination.</p>
           </div>
-        )}
-      </div>
 
-      {/* ===== MAP CARD ===== */}
-      <div className="card map-card">
-        <div className="map-card-header">
-          <div className="map-header-left">
-            <span className="map-header-icon">🗺️</span>
-            <div>
-              <h2>Volunteer Live Location Map</h2>
-              <p>Real-time telemetry showing your GPS position and the incoming volunteer's route.</p>
+          <div
+            className={`safety-message${alertActive ? " safety-message--active" : ""}`}
+            role="status"
+          >
+            <span className="safety-message-dot" aria-hidden="true" />
+            <span>{statusMessage}</span>
+          </div>
+
+          {severity && (
+            <div className={`severity-badge severity-${severity}`}>
+              <span>AI severity</span>
+              <strong>{severity}</strong>
             </div>
+          )}
+
+          {alertActive && (
+            <div className="safety-alert-controls">
+              <div className="safety-alert-actions">
+                <button className="force-stop-btn" onClick={handleForceStop} type="button">
+                  End alert
+                </button>
+                {captureState === "idle" && (
+                  <button type="button" className="safety-secondary-btn" onClick={() => {
+                    startRecording();
+                    startTranscription();
+                  }}>
+                    Start recording
+                  </button>
+                )}
+              </div>
+              <p className="force-stop-hint">Your account password is required to end the alert.</p>
+            </div>
+          )}
+
+          {!alertActive && (
+            <p className="safety-permission-note">Camera and microphone access are requested after the SOS is sent.</p>
+          )}
+        </section>
+
+        <section className="card safety-location-panel" aria-labelledby="location-title">
+          <div className="safety-panel-heading">
+            <h2 id="location-title">Live location</h2>
+            <p>Your position and the responding volunteer’s route.</p>
           </div>
-          <div className="map-legend-pill">
-            <span className="legend-marker legend-marker--user"></span> You
-            <span className="legend-marker legend-marker--vol"></span> Volunteer
+          <div className="safety-map-frame">
+            <div id="liveMap" className="safety-map" ref={mapRef} role="region" aria-label="Live location map" />
+            <p className="safety-map-fallback">Waiting for map tiles…</p>
           </div>
-        </div>
-        <div id="liveMap" ref={mapRef} style={{ height: "380px", borderRadius: "14px" }}></div>
+          <div className="safety-map-legend">
+            <span><i className="legend-marker legend-marker--user" aria-hidden="true" /> Your location</span>
+            <span><i className="legend-marker legend-marker--vol" aria-hidden="true" /> Volunteer</span>
+          </div>
+        </section>
       </div>
 
-      {/* ===== STATUS GRID ===== */}
-      <div className="status-grid">
-        <div className="status-card status-card-volunteers">
-          <div className="status-card-header">
-            <span className="status-card-badge status-card-badge--green">🟢</span>
-            <span>Volunteers Tracking</span>
-          </div>
+      <section className="safety-overview" aria-label="Response overview">
+        <article className="status-card">
+          <h2 className="status-card-header"><span className="safety-card-dot safety-card-dot--green" aria-hidden="true" /> Volunteer response</h2>
           <div className="status-card-body">
             {respondingVolunteer ? (
               <div className="volunteer-active-info">
-                <div className="volunteer-avatar-pill">
-                  <span>{respondingVolunteer?.[0]?.toUpperCase() || "V"}</span>
+                <div className="volunteer-avatar-pill" aria-hidden="true">
+                  {respondingVolunteer?.[0]?.toUpperCase() || "V"}
                 </div>
                 <div>
                   <div className="volunteer-active-name">{respondingVolunteer}</div>
-                  <div className="volunteer-active-status">En route to your coordinates</div>
+                  <div className="volunteer-active-status">
+                    {distanceRemaining !== null ? `En route · ${distanceRemaining} km away` : "En route"}
+                  </div>
                 </div>
               </div>
             ) : (
-              <p className="status-note">
-                Live volunteer updates will appear here automatically once a nearby responder accepts.
-              </p>
+              <p className="status-note">Volunteer details will appear here when someone accepts your alert.</p>
             )}
           </div>
-        </div>
+        </article>
 
-        <div className="status-card status-card-system">
-          <div className="status-card-header">
-            <span className="status-card-badge status-card-badge--blue">🔵</span>
-            <span>System Telemetry Events</span>
+        <article className="status-card">
+          <h2 className="status-card-header">
+            <span className="safety-card-dot" aria-hidden="true" /> System events
             {systemEvents.length > 0 && <span className="event-count-chip">{systemEvents.length}</span>}
-          </div>
+          </h2>
           <div className="status-card-body scrollable-feed">
             {systemEvents.length === 0 ? (
-              <p className="status-note">No system events logged yet. Standby mode active.</p>
+              <p className="status-note">Alert, recording, and upload updates will appear here.</p>
             ) : (
               systemEvents.map((evt, i) => (
                 <div key={i} className="status-item">
@@ -642,54 +620,15 @@ export default function Home() {
               ))
             )}
           </div>
-        </div>
+        </article>
 
-        <div className="status-card status-card-police full-span">
-          <div className="status-card-header">
-            <span className="status-card-badge status-card-badge--red">🚨</span>
-            <span>Police Dispatch & Emergency Services</span>
-          </div>
+        <article className="status-card">
+          <h2 className="status-card-header"><span className="safety-card-dot safety-card-dot--amber" aria-hidden="true" /> Emergency services</h2>
           <div className="status-card-body">
-            <div className="police-dispatch-row">
-              <span className="police-pill">112 INTEGRATED</span>
-              <p className="status-note">
-                Emergency broadcast packets are prepared for rapid dispatch to public safety answering points.
-              </p>
-            </div>
+            <p className="status-note">If you’re in immediate danger, call your local emergency number directly.</p>
           </div>
-        </div>
-      </div>
-
-      {/* ===== HOW IT WORKS SECTION ===== */}
-      <div className="status-section">
-        <div className="status-section-header">
-          <span className="section-step-icon">🛡️</span>
-          <div>
-            <h3 className="status-title">How SafeCircle Protects You</h3>
-            <p className="status-desc">A redundant, multi-tier safety architecture activated in milliseconds.</p>
-          </div>
-        </div>
-
-        <div className="how-it-works-grid">
-          <div className="how-step-card">
-            <div className="how-step-num">01</div>
-            <h4>Instant Incident Trigger</h4>
-            <p>One tap engages camera, microphone, and high-precision GPS positioning without delay.</p>
-          </div>
-
-          <div className="how-step-card">
-            <div className="how-step-num">02</div>
-            <h4>Volunteer & Contact Mesh</h4>
-            <p>Verified responders within a 5 km radius receive animated route directions and distance tracking.</p>
-          </div>
-
-          <div className="how-step-card">
-            <div className="how-step-num">03</div>
-            <h4>Tamper-Proof Evidence</h4>
-            <p>Recordings are saved on this device and uploaded when recording ends.</p>
-          </div>
-        </div>
-      </div>
+        </article>
+      </section>
     </div>
   );
 }

@@ -37,17 +37,11 @@ export default function Login() {
 
   return (
     <div className="auth-page">
-      <div className="auth-backdrop-glow"></div>
       <form className="auth-card" onSubmit={handleSubmit}>
-        <div className="auth-brand-badge">
-          <span className="auth-shield-dot"></span>
-          <span>SECURE ACCESS PORTAL</span>
-        </div>
-
-        <h1 className="auth-title">Welcome Back</h1>
-        <p className="auth-subtitle">
-          Sign in to access your SafeCircle safety network and monitoring tools.
-        </p>
+        <header className="auth-heading">
+          <h1 className="auth-title">Sign in</h1>
+          <p className="auth-subtitle">Use your SafeCircle account to send alerts and access evidence.</p>
+        </header>
 
         {error && (
           <div className="auth-error-banner" role="alert">
@@ -59,7 +53,6 @@ export default function Login() {
         <div className="form-group">
           <label htmlFor="login-email">Email Address</label>
           <div className="input-with-icon">
-            <span className="input-icon" aria-hidden="true">✉️</span>
             <input
               id="login-email"
               type="email"
@@ -80,7 +73,6 @@ export default function Login() {
             </a>
           </div>
           <div className="input-with-icon">
-            <span className="input-icon" aria-hidden="true">🔒</span>
             <input
               id="login-password"
               type="password"
@@ -106,7 +98,7 @@ export default function Login() {
               <span className="spinner-dot"></span> Authenticating...
             </span>
           ) : (
-            "SIGN IN TO SAFECIRCLE"
+            "Sign in"
           )}
         </button>
 

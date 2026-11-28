@@ -431,11 +431,8 @@ export default function VolunteerDashboard() {
       <div className={`card vd-header-card ${isOnline ? "vd-header-card--online" : ""}`}>
         <div className="vd-header-top">
           <div className="vd-header-left">
-            <div className={`vd-header-icon ${isOnline ? "vd-header-icon--online" : ""}`}>
-              {isOnline ? "⚡" : "🛡️"}
-            </div>
             <div>
-              <h1 className="vd-title">Volunteer Command</h1>
+              <h1 className="vd-title">Volunteer dashboard</h1>
               <p className="vd-subtitle">
                 {isOnline
                   ? `Responding as ${volunteerName} · receiving emergency alerts`
@@ -457,10 +454,10 @@ export default function VolunteerDashboard() {
         <div className="vd-setup-section">
           <div className="vd-name-row">
             <div className="vd-input-group">
-              <label className="vd-label">Your Name</label>
+              <label className="vd-label" htmlFor="volunteer-display-name">Display name</label>
               <div className="vd-input-wrapper">
-                <span className="vd-input-icon">👤</span>
                 <input
+                  id="volunteer-display-name"
                   className="vd-input"
                   value={volunteerName}
                   onChange={(e) => dispatch(setVolunteerName(e.target.value))}
@@ -531,9 +528,9 @@ export default function VolunteerDashboard() {
           <div className="admin-ai-header">
             <div className="admin-ai-title-row">
               <span className="admin-ai-beacon"></span>
-              <h2>🧠 LIVE AI MONITOR</h2>
+              <h2>Live severity</h2>
             </div>
-            <span className="status-badge status-badge--danger">ANALYZING</span>
+            <span className="status-badge status-badge--watch">Analyzing</span>
           </div>
 
           <div className="admin-ai-body">
@@ -590,13 +587,12 @@ export default function VolunteerDashboard() {
         {/* Live Alerts */}
         <div className="card admin-section-card">
           <div className="admin-section-header">
-            <h2>🚨 Incoming Alerts</h2>
+            <h2>Incoming alerts</h2>
             <span className="admin-section-count">{liveAlerts.length}</span>
           </div>
           <div className="admin-section-body scrollable-feed">
             {liveAlerts.length === 0 ? (
               <div className="admin-empty-state">
-                <span className="admin-empty-icon">{isOnline ? "📡" : "🔌"}</span>
                 <p>
                   {isOnline
                     ? "No active alerts nearby. Stay on standby."
@@ -677,7 +673,7 @@ export default function VolunteerDashboard() {
         {/* Activity Log */}
         <div className="card admin-section-card">
           <div className="admin-section-header">
-            <h2>📋 Activity Log</h2>
+            <h2>Activity log</h2>
             <span className="admin-section-count admin-section-count--green">
               {activityLog.length}
             </span>
@@ -685,7 +681,6 @@ export default function VolunteerDashboard() {
           <div className="admin-section-body scrollable-feed">
             {activityLog.length === 0 ? (
               <div className="admin-empty-state">
-                <span className="admin-empty-icon">📝</span>
                 <p>Activity will appear here</p>
               </div>
             ) : (
@@ -704,7 +699,7 @@ export default function VolunteerDashboard() {
       {/* ===== MAP ===== */}
       <div className="card admin-map-card">
         <div className="admin-section-header">
-          <h2>🗺️ Live Navigation Map</h2>
+          <h2>Navigation map</h2>
           <div className="admin-map-legend">
             <span className="admin-legend-item">
               <span className="admin-legend-dot admin-legend-dot--green"></span>You

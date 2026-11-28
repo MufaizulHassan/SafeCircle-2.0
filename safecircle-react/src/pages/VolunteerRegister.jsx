@@ -160,13 +160,9 @@ export default function VolunteerRegister() {
       {/* Onboarding Header */}
       <div className="card vr-header-card">
         <div className="vr-header-flex">
-          <div className="vr-header-badge">
-            <span>COMMUNITY DEFENDER INITIATIVE</span>
-          </div>
-          <h1 className="vr-title">Become a SafeCircle Volunteer</h1>
+          <h1 className="vr-title">Apply to volunteer</h1>
           <p className="vr-subtitle">
-            Stand as the first line of rapid emergency support in your neighborhood. Verified volunteers
-            receive real-time dispatch alerts when community members require urgent assistance.
+            Verify your account email and tell us how you can help respond to nearby alerts.
           </p>
         </div>
       </div>
@@ -362,7 +358,7 @@ export default function VolunteerRegister() {
               <span className="vr-section-num">03</span>
               <div>
                 <h3>Emergency Contact & ID Reference</h3>
-                <p>Required for volunteer safety and verification audit trails.</p>
+                <p>Add an emergency contact and optional ID reference.</p>
               </div>
             </div>
 

@@ -180,7 +180,7 @@ export default function Profile() {
               <span className="section-header-icon">👤</span>
               <div>
                 <h2>Personal & Emergency Contacts</h2>
-                <p>Manage your identity and the people alerted during your emergencies.</p>
+                <p>Edit your profile and saved emergency contacts.</p>
               </div>
             </div>
           </div>
@@ -308,7 +308,7 @@ export default function Profile() {
               <span className="section-header-icon">🔑</span>
               <div>
                 <h2>Security & Password</h2>
-                <p>Update your authentication password to ensure account integrity.</p>
+                <p>Change the password you use for SafeCircle.</p>
               </div>
             </div>
           </div>

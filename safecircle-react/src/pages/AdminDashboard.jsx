@@ -255,21 +255,22 @@ export default function AdminDashboard() {
       <div className="card admin-header-card">
         <div className="admin-header-top">
           <div className="admin-title-group">
-            <div className="admin-emblem">🛡️</div>
             <div>
-              <h1 className="admin-title">Incident Command Center</h1>
+              <h1 className="admin-title">Admin dashboard</h1>
               <p className="admin-subtitle">
-                Real-time incident dispatch, volunteer telemetry mesh, and user access management
+                Monitor live incidents, view responders, and manage account access.
               </p>
             </div>
           </div>
-          <div className="admin-header-status">
+          <div className={`admin-header-status${connectionState !== "live" ? " admin-header-status--waiting" : ""}`} role="status">
             <span
               className={`admin-live-dot ${
-                alerts.length > 0 ? "admin-live-dot--active" : ""
+                connectionState === "live" && alerts.length > 0 ? "admin-live-dot--active" : ""
               }`}
             ></span>
-            <span>{connectionState === "live" ? (alerts.length > 0 ? "ACTIVE INCIDENT TRANSMITTING" : "ALL SYSTEMS NOMINAL") : "LIVE STATUS UNAVAILABLE"}</span>
+            <span>{connectionState === "live"
+              ? (alerts.length > 0 ? "Active incidents" : "Live · no active incidents")
+              : connectionState === "syncing" ? "Connecting…" : "Live status unavailable"}</span>
           </div>
         </div>
       </div>
@@ -277,28 +278,28 @@ export default function AdminDashboard() {
       {/* ===== KPI METRICS ROW ===== */}
       <div className="admin-stats-row">
         <div className={`admin-stat-card ${alerts.length > 0 ? "admin-stat-card--active" : ""}`}>
-          <div className="admin-stat-icon admin-stat-icon--alerts">🚨</div>
+          <span className="admin-stat-icon admin-stat-icon--alerts" aria-hidden="true" />
           <div className="admin-stat-info">
             <div className="admin-stat-value">{alerts.length}</div>
             <div className="admin-stat-label">Active Alerts</div>
           </div>
         </div>
         <div className="admin-stat-card">
-          <div className="admin-stat-icon admin-stat-icon--volunteers">🟢</div>
+          <span className="admin-stat-icon admin-stat-icon--volunteers" aria-hidden="true" />
           <div className="admin-stat-info">
             <div className="admin-stat-value">{onlineVolunteers.length}</div>
             <div className="admin-stat-label">Volunteers Online</div>
           </div>
         </div>
         <div className="admin-stat-card">
-          <div className="admin-stat-icon admin-stat-icon--users">👥</div>
+          <span className="admin-stat-icon admin-stat-icon--users" aria-hidden="true" />
           <div className="admin-stat-info">
             <div className="admin-stat-value">{totalUsers}</div>
             <div className="admin-stat-label">Total Registered Users</div>
           </div>
         </div>
         <div className="admin-stat-card">
-          <div className="admin-stat-icon admin-stat-icon--pending">📋</div>
+          <span className="admin-stat-icon admin-stat-icon--pending" aria-hidden="true" />
           <div className="admin-stat-info">
             <div className="admin-stat-value">{pendingApps}</div>
             <div className="admin-stat-label">Pending Applications</div>
@@ -312,7 +313,6 @@ export default function AdminDashboard() {
         <div className="card admin-section-card">
           <div className="admin-section-header">
             <div className="admin-header-title-flex">
-              <span className="admin-icon">🚨</span>
               <h2>Active Alerts</h2>
             </div>
             <span className="admin-section-count">{alerts.length}</span>
@@ -320,8 +320,7 @@ export default function AdminDashboard() {
           <div className="admin-section-body scrollable-feed">
             {alerts.length === 0 ? (
               <div className="admin-empty-state">
-                <span className="admin-empty-icon">✅</span>
-                <p>No active alerts — safety perimeter clear</p>
+                <p>No active alerts.</p>
               </div>
             ) : (
               alerts.map((alert) => {
@@ -334,7 +333,7 @@ export default function AdminDashboard() {
                       <div className="vd-alert-left">
                         <span className="admin-alert-pulse"></span>
                         <div>
-                          <div className="vd-alert-title">🚨 Emergency Incident</div>
+                          <div className="vd-alert-title">Emergency incident</div>
                           <div className="vd-alert-meta">
                             {alert.notified} volunteer(s) dispatched · Lat {alert.lat?.toFixed(4)}, Lon {alert.lon?.toFixed(4)}
                           </div>
@@ -393,7 +392,6 @@ export default function AdminDashboard() {
         <div className="card admin-section-card">
           <div className="admin-section-header">
             <div className="admin-header-title-flex">
-              <span className="admin-icon">🟢</span>
               <h2>Online Responders</h2>
             </div>
             <span className="admin-section-count admin-section-count--green">
@@ -403,8 +401,7 @@ export default function AdminDashboard() {
           <div className="admin-section-body scrollable-feed">
             {onlineVolunteers.length === 0 ? (
               <div className="admin-empty-state">
-                <span className="admin-empty-icon">📡</span>
-                <p>No volunteers currently online in mesh network</p>
+                <p>No volunteers are online.</p>
               </div>
             ) : (
               onlineVolunteers.map((v) => (
@@ -412,8 +409,8 @@ export default function AdminDashboard() {
                   <div className="admin-vol-avatar">{v.name?.[0]?.toUpperCase() || "V"}</div>
                   <div className="admin-vol-info">
                     <div className="admin-vol-name">{v.name}</div>
-                    <div className="admin-vol-status">
-                      <span className="admin-online-dot"></span> Active in Standby Mesh
+                    <div className={`admin-vol-status${v.isBusy ? " admin-vol-status--busy" : ""}`}>
+                      <span className="admin-online-dot" aria-hidden="true" /> {v.isBusy ? "Responding" : "Available"}
                     </div>
                   </div>
                 </div>
@@ -429,9 +426,9 @@ export default function AdminDashboard() {
           <div className="admin-ai-header">
             <div className="admin-ai-title-row">
               <span className="admin-ai-beacon"></span>
-              <h2>🧠 LIVE AI VOCAL SENTIMENT MONITOR</h2>
+              <h2>Live severity</h2>
             </div>
-            <span className="status-badge status-badge--danger">ANALYZING AUDIO STREAM</span>
+            <span className="status-badge status-badge--watch">{liveAI ? "Analyzing" : "Waiting for transcript"}</span>
           </div>
 
           {liveAI ? (
@@ -487,7 +484,7 @@ export default function AdminDashboard() {
           ) : (
             <div className="admin-ai-waiting">
               <div className="admin-ai-waiting-pulse"></div>
-              <p>Alert active — listening for real-time speech telemetry to analyze...</p>
+              <p>Severity updates appear as the system receives transcripts.</p>
             </div>
           )}
         </div>

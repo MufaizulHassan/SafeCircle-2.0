@@ -155,7 +155,6 @@ export default function EvidenceViewer() {
       {/* ===== HEADER ===== */}
       <div className="card ev-header">
         <div className="ev-header-left">
-          <div className="ev-header-icon">🔒</div>
           <div>
             <h1 className="ev-title">Evidence Vault</h1>
             <p className="ev-subtitle">
@@ -164,10 +163,6 @@ export default function EvidenceViewer() {
                 : `${evidence.length} synced recording${evidence.length !== 1 ? "s" : ""}`}
             </p>
           </div>
-        </div>
-        <div className="ev-header-badges">
-          <span className="ev-badge ev-badge--secure">🛡️ Encrypted</span>
-          <span className="ev-badge ev-badge--count">{evidence.length} files</span>
         </div>
       </div>
 

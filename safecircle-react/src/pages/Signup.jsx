@@ -74,17 +74,11 @@ export default function Signup() {
 
   return (
     <div className="auth-page auth-page--signup">
-      <div className="auth-backdrop-glow"></div>
       <form className="auth-card auth-card--wide" onSubmit={handleSubmit}>
-        <div className="auth-brand-badge">
-          <span className="auth-shield-dot"></span>
-          <span>COMMUNITY PROTECTION NETWORK</span>
-        </div>
-
-        <h1 className="auth-title">Create Your SafeCircle Account</h1>
-        <p className="auth-subtitle">
-          Join a rapid-response community network designed to keep you and your loved ones safe.
-        </p>
+        <header className="auth-heading">
+          <h1 className="auth-title">Create an account</h1>
+          <p className="auth-subtitle">Set up your profile and add optional emergency contacts.</p>
+        </header>
 
         {error && (
           <div className="auth-error-banner" role="alert">
@@ -96,14 +90,13 @@ export default function Signup() {
         {/* Section 1: Personal Credentials */}
         <div className="auth-form-section">
           <h2 className="auth-section-heading">
-            <span className="auth-step-num">1</span> Account Information
+            Account details
           </h2>
 
           <div className="auth-grid-2">
             <div className="form-group">
               <label htmlFor="signup-name">Full Name *</label>
               <div className="input-with-icon">
-                <span className="input-icon" aria-hidden="true">👤</span>
                 <input
                   id="signup-name"
                   name="name"
@@ -118,7 +111,6 @@ export default function Signup() {
             <div className="form-group">
               <label htmlFor="signup-email">Email Address *</label>
               <div className="input-with-icon">
-                <span className="input-icon" aria-hidden="true">✉️</span>
                 <input
                   id="signup-email"
                   name="email"
@@ -135,7 +127,6 @@ export default function Signup() {
           <div className="form-group">
             <label htmlFor="signup-phone">Phone Number *</label>
             <div className="input-with-icon">
-              <span className="input-icon" aria-hidden="true">📱</span>
               <input
                 id="signup-phone"
                 name="phone"
@@ -152,7 +143,6 @@ export default function Signup() {
             <div className="form-group">
               <label htmlFor="signup-password">Password *</label>
               <div className="input-with-icon">
-                <span className="input-icon" aria-hidden="true">🔒</span>
                 <input
                   id="signup-password"
                   name="password"
@@ -168,7 +158,6 @@ export default function Signup() {
             <div className="form-group">
               <label htmlFor="signup-confirm-password">Confirm Password *</label>
               <div className="input-with-icon">
-                <span className="input-icon" aria-hidden="true">🛡️</span>
                 <input
                   id="signup-confirm-password"
                   name="confirmPassword"
@@ -187,7 +176,7 @@ export default function Signup() {
         <div className="auth-form-section">
           <div className="auth-section-header-row">
             <h2 className="auth-section-heading">
-              <span className="auth-step-num">2</span> Trusted Emergency Contacts
+              Trusted contacts
             </h2>
             <span className="auth-section-tip">Auto-notified during SOS triggers</span>
           </div>
@@ -279,7 +268,7 @@ export default function Signup() {
               <span className="spinner-dot"></span> Creating Account...
             </span>
           ) : (
-            "CREATE SAFECIRCLE ACCOUNT"
+            "Create account"
           )}
         </button>
 
