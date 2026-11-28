@@ -20,6 +20,7 @@ const app = express();
 const http = require("http").createServer(app);
 let ready = false;
 let stopEvidenceCleanup;
+const staging = process.env.SAFECIRCLE_STAGING === "true";
 const io = require("socket.io")(http, {
   cors: { origin: "*" },
 });
@@ -32,6 +33,11 @@ app.get("/readyz", async (_req, res) => {
   if (!ready || mongoose.connection.readyState !== 1) return res.sendStatus(503);
   try {
     await mongoose.connection.db.command({ ping: 1 }, { timeoutMS: 1500 });
+    if (staging) res.set({
+      "X-SafeCircle-Environment": "staging",
+      "X-SafeCircle-Socket-Adapter": process.env.SOCKET_ADAPTER,
+      "X-SafeCircle-Revision": process.env.RENDER_GIT_COMMIT || "local",
+    });
     return res.sendStatus(200);
   } catch {
     return res.sendStatus(503);
@@ -92,6 +98,9 @@ app.set("resolveEmergency", realtime.resolveEmergency);
 // Accept traffic only after MongoDB and the incident uniqueness index are ready.
 const PORT = process.env.PORT || 3000;
 async function start() {
+  if (staging && (process.env.SOCKET_ADAPTER !== "mongo" || !process.env.JWT_SECRET)) {
+    throw new Error("Staging requires SOCKET_ADAPTER=mongo and a staging JWT_SECRET.");
+  }
   await connectDB();
   await Promise.all([Emergency.init(), User.init(), Otp.init(), Evidence.init(), initEvidenceUploads(), initPresence()]);
   await configureSocketAdapter(io, mongoose.connection.db, process.env.SOCKET_ADAPTER);

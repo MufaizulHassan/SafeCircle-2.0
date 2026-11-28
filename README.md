@@ -160,6 +160,20 @@ Run `npm test` from the `server` directory with `TEST_MONGO_URI` pointing to a d
 - Before running two or more backends, set `SOCKET_ADAPTER=mongo` on each backend and point them to the same MongoDB replica set or sharded cluster. Use the same session signing secret and configure load-balancer affinity for Socket.IO HTTP polling. The default `memory` adapter is for a single backend. Volunteer presence, SOS delivery retries, and mission assignment are persisted in MongoDB.
 - Use `/readyz` to route traffic to backends that can reach MongoDB and `/healthz` for a process liveness probe. Run the integration suite with a local MongoDB replica set to include the two-backend test.
 
+### Render staging
+
+1. Create a separate Atlas project with a Free cluster. Create a database user with `readWrite` on `safecircle_staging`. Allow the Render staging services' outbound IP ranges in the Atlas project's network settings.
+2. In a separate Render workspace, create a Blueprint for this repo using branch `staging` and path `render.staging.yaml`. The preview should list two Free API services and one static site. Put the staging Atlas connection string in the `STAGING_MONGO_URI` prompt with `/safecircle_staging` before the query string. Both APIs share this connection and a Render-generated signing secret.
+3. Wait for both API services' `/readyz` endpoints to return `200` with the staging and Mongo-adapter headers and the same revision. Open the static site's home page and sign in using a staging-only account. It uses API A. The load script connects directly to both APIs.
+
+For a synthetic load test, set `STAGING_MONGO_URI` and `STAGING_JWT_SECRET` in the current terminal through a private prompt or secret manager. The terminal's IP must be allowed in the Atlas staging project. From the repo root, run:
+
+```sh
+node server/scripts/load-staging.js https://safecircle-staging-api-a.onrender.com https://safecircle-staging-api-b.onrender.com 5
+```
+
+This creates five temporary SOS/volunteer pairs, measures receipt, acceptance, and a 64 KiB evidence upload for each, then removes the fixtures. The script verifies staging readiness before creating data. Render runs are limited to ten pairs. Local two-node runs against a disposable replica set accept up to 100 pairs.
+
 ## ✨ Author
 
 Built with ❤️ as a **real-world safety system** project.
