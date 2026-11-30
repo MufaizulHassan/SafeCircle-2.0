@@ -213,4 +213,69 @@ test("registration, contact ownership, volunteer approval and session security",
     assert.equal((await auth("profile", null, forged, "GET")).status, 401);
     assert.equal((await auth("profile", null, otherAudience, "GET")).status, 401);
   });
+
+  await t.test("validates CAPTCHA context and the HTTPS email and SMS provider contracts", async () => {
+    const originalFetch = globalThis.fetch;
+    const settings = {
+      TURNSTILE_SITE_KEY: "local-captcha-site",
+      TURNSTILE_SECRET_KEY: "local-captcha-secret",
+      TURNSTILE_HOSTNAMES: "staging.example.test",
+      RESEND_API_KEY: "local-email-fixture",
+      RESEND_FROM: "SafeCircle <verify@example.test>",
+      TWILIO_VERIFY_SERVICE_SID: `VA${"a".repeat(32)}`,
+      TWILIO_VERIFY_API_KEY: "local-sms-fixture",
+      TWILIO_VERIFY_API_SECRET: "local-sms-key",
+    };
+    const previous = Object.fromEntries(Object.keys(settings).map((key) => [key, process.env[key]]));
+    Object.assign(process.env, settings);
+    const record = form({ email: "staging-delivery@example.test" });
+    let emailCode;
+    const verificationSid = `VE${"b".repeat(32)}`;
+    globalThis.fetch = async (url, options) => {
+      if (url.startsWith(base)) return originalFetch(url, options);
+      assert.equal(options.method, "POST");
+      if (url === "https://challenges.cloudflare.com/turnstile/v0/siteverify") {
+        assert.equal(options.body.get("secret"), settings.TURNSTILE_SECRET_KEY);
+        return Response.json({ success: true, action: "safecircle_verify",
+          hostname: options.body.get("response") === "expected-host" ? "staging.example.test" : "other.example.test" });
+      }
+      if (url === "https://api.resend.com/emails") {
+        const message = JSON.parse(options.body);
+        assert.deepEqual(message.to, [record.email]);
+        assert.equal(message.from, settings.RESEND_FROM);
+        assert.ok(options.headers["Idempotency-Key"]);
+        emailCode = message.text.match(/\b\d{6}\b/)?.[0];
+        return Response.json({ id: "fixture-message" });
+      }
+      if (url === `https://verify.twilio.com/v2/Services/${settings.TWILIO_VERIFY_SERVICE_SID}/Verifications`) {
+        assert.equal(options.body.get("To"), record.phone);
+        assert.equal(options.body.get("Channel"), "sms");
+        return Response.json({ sid: verificationSid, to: record.phone, status: "pending" });
+      }
+      if (url === `https://verify.twilio.com/v2/Services/${settings.TWILIO_VERIFY_SERVICE_SID}/VerificationCheck`) {
+        assert.equal(options.body.get("VerificationSid"), verificationSid);
+        return Response.json({ to: record.phone, status: options.body.get("Code") === "246810" ? "approved" : "pending" });
+      }
+      throw new Error("Unexpected outbound request in the provider fixture.");
+    };
+    try {
+      const start = (captchaToken) => auth("registration/start", { email: record.email, phone: record.phone, captchaToken });
+      assert.equal((await start("incorrect-host")).status, 400);
+      const started = await start("expected-host");
+      assert.equal(started.status, 201);
+      const { challengeId } = await started.json();
+      await send(challengeId, "email");
+      assert.ok(emailCode);
+      assert.equal((await check(challengeId, "email", emailCode)).status, 200);
+      await send(challengeId, "sms");
+      assert.equal((await check(challengeId, "sms", "111111")).status, 400);
+      assert.equal((await check(challengeId, "sms", "246810")).status, 200);
+    } finally {
+      globalThis.fetch = originalFetch;
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
 });
