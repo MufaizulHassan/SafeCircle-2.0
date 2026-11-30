@@ -1,6 +1,8 @@
 const mongoose = require("mongoose");
 const { createHmac, randomInt, randomUUID, timingSafeEqual } = require("node:crypto");
 
+const { gmailOtpConfigured, sendGmailOtp } = require("./gmail-otp");
+
 const ACTIVE_MS = 30 * 60_000;
 const CODE_MS = 5 * 60_000;
 const COOLDOWN_MS = 60_000;
@@ -68,7 +70,7 @@ function captchaConfigured() {
 }
 
 function clientConfig() {
-  const ready = captchaConfigured() && verifyApiConfigured() && emailApiConfigured();
+  const ready = captchaConfigured() && verifyApiConfigured() && gmailOtpConfigured();
   return { siteKey: ready ? process.env.TURNSTILE_SITE_KEY : "" };
 }
 
@@ -102,28 +104,6 @@ function verifyApiConfigured() {
     Boolean(process.env.TWILIO_VERIFY_API_KEY && process.env.TWILIO_VERIFY_API_SECRET);
 }
 
-function emailApiConfigured() {
-  return Boolean(process.env.RESEND_API_KEY && process.env.RESEND_FROM);
-}
-
-async function sendEmail(email, code, generation) {
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST", signal: AbortSignal.timeout(8000),
-    headers: {
-      Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-      "Content-Type": "application/json",
-      "Idempotency-Key": `safecircle-otp-${generation}`,
-    },
-    body: JSON.stringify({
-      from: process.env.RESEND_FROM, to: [email], subject: "Your SafeCircle verification code",
-      text: `Your SafeCircle verification code is ${code}. It expires in five minutes. If you did not request it, you can ignore this message.`,
-    }),
-  }).catch(() => null);
-  if (!response?.ok) {
-    throw new VerificationError(502, "The verification email could not be sent. Wait a minute and try again.");
-  }
-}
-
 async function smsRequest(path, body) {
   const { TWILIO_VERIFY_SERVICE_SID, TWILIO_VERIFY_API_KEY, TWILIO_VERIFY_API_SECRET } = process.env;
   const call = await fetch(`https://verify.twilio.com/v2/Services/${TWILIO_VERIFY_SERVICE_SID}/${path}`, {
@@ -140,7 +120,7 @@ async function smsRequest(path, body) {
 
 function ensureDelivery(email) {
   if (stagingFixture(email)) return;
-  if (!emailApiConfigured() || !verifyApiConfigured()) {
+  if (!gmailOtpConfigured() || !verifyApiConfigured()) {
     throw new VerificationError(503, "Email or SMS verification is temporarily unavailable. Please try again later.");
   }
 }
@@ -190,7 +170,11 @@ async function sendCode(id, owner, channel) {
 
   if (stagingFixture(old.email) || channel === "email") {
     const code = stagingFixture(old.email) ? fixtureCode(id, channel) : randomInt(0, 1_000_000).toString().padStart(6, "0");
-    if (!stagingFixture(old.email)) await sendEmail(old.email, code, generation);
+    if (!stagingFixture(old.email)) {
+      await sendGmailOtp(old.email, code).catch(() => {
+        throw new VerificationError(502, "The verification email could not be sent. Wait a minute and try again.");
+      });
+    }
     record.codeHash = otpHash(id, channel, code);
   } else {
     const started = await smsRequest("Verifications", { To: old.phone, Channel: "sms" });

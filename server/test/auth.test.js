@@ -220,8 +220,10 @@ test("registration, contact ownership, volunteer approval and session security",
       TURNSTILE_SITE_KEY: "local-captcha-site",
       TURNSTILE_SECRET_KEY: "local-captcha-secret",
       TURNSTILE_HOSTNAMES: "staging.example.test",
-      RESEND_API_KEY: "local-email-fixture",
-      RESEND_FROM: "SafeCircle <verify@example.test>",
+      GMAIL_OAUTH_CLIENT_ID: "local-gmail-client",
+      GMAIL_OAUTH_CLIENT_SECRET: "local-gmail-secret",
+      GMAIL_OAUTH_REFRESH_TOKEN: "local-gmail-refresh",
+      GMAIL_OTP_FROM: "verify@example.test",
       TWILIO_VERIFY_SERVICE_SID: `VA${"a".repeat(32)}`,
       TWILIO_VERIFY_API_KEY: "local-sms-fixture",
       TWILIO_VERIFY_API_SECRET: "local-sms-key",
@@ -229,7 +231,9 @@ test("registration, contact ownership, volunteer approval and session security",
     const previous = Object.fromEntries(Object.keys(settings).map((key) => [key, process.env[key]]));
     Object.assign(process.env, settings);
     const record = form({ email: "staging-delivery@example.test" });
-    let emailCode;
+    const sentEmailCodes = new Map();
+    let tokenRequests = 0;
+    let sendRequests = 0;
     const verificationSid = `VE${"b".repeat(32)}`;
     globalThis.fetch = async (url, options) => {
       if (url.startsWith(base)) return originalFetch(url, options);
@@ -239,12 +243,31 @@ test("registration, contact ownership, volunteer approval and session security",
         return Response.json({ success: true, action: "safecircle_verify",
           hostname: options.body.get("response") === "expected-host" ? "staging.example.test" : "other.example.test" });
       }
-      if (url === "https://api.resend.com/emails") {
-        const message = JSON.parse(options.body);
-        assert.deepEqual(message.to, [record.email]);
-        assert.equal(message.from, settings.RESEND_FROM);
-        assert.ok(options.headers["Idempotency-Key"]);
-        emailCode = message.text.match(/\b\d{6}\b/)?.[0];
+      if (url === "https://oauth2.googleapis.com/token") {
+        assert.equal(options.redirect, "error");
+        assert.deepEqual(Object.fromEntries(options.body), {
+          client_id: settings.GMAIL_OAUTH_CLIENT_ID,
+          client_secret: settings.GMAIL_OAUTH_CLIENT_SECRET,
+          refresh_token: settings.GMAIL_OAUTH_REFRESH_TOKEN,
+          grant_type: "refresh_token",
+        });
+        tokenRequests++;
+        return Response.json({ access_token: `fixture-token-${tokenRequests}`, expires_in: 3600 });
+      }
+      if (url === "https://gmail.googleapis.com/gmail/v1/users/me/messages/send") {
+        assert.equal(options.redirect, "error");
+        sendRequests++;
+        assert.equal(options.headers.Authorization, `Bearer fixture-token-${tokenRequests}`);
+        if (sendRequests === 1) return new Response(null, { status: 401 });
+        const { raw } = JSON.parse(options.body);
+        assert.match(raw, /^[A-Za-z0-9_-]+$/);
+        const message = Buffer.from(raw, "base64url").toString("utf8");
+        assert.ok(message.startsWith(`From: SafeCircle <${settings.GMAIL_OTP_FROM}>\r\n`));
+        assert.ok(message.includes("\r\nSubject: Your SafeCircle verification code\r\n"));
+        const recipient = message.match(/\r\nTo: <([^>]+)>\r\n/)?.[1];
+        const code = message.match(/verification code is (\d{6})\./)?.[1];
+        assert.ok(recipient && code);
+        sentEmailCodes.set(recipient, code);
         return Response.json({ id: "fixture-message" });
       }
       if (url === `https://verify.twilio.com/v2/Services/${settings.TWILIO_VERIFY_SERVICE_SID}/Verifications`) {
@@ -265,8 +288,20 @@ test("registration, contact ownership, volunteer approval and session security",
       assert.equal(started.status, 201);
       const { challengeId } = await started.json();
       await send(challengeId, "email");
+      const emailCode = sentEmailCodes.get(record.email);
       assert.ok(emailCode);
       assert.equal((await check(challengeId, "email", emailCode)).status, 200);
+      const second = form({ email: "staging-delivery-second@example.test" });
+      const secondStart = await auth("registration/start", {
+        email: second.email, phone: second.phone, captchaToken: "expected-host",
+      });
+      assert.equal(secondStart.status, 201);
+      const secondChallenge = (await secondStart.json()).challengeId;
+      await send(secondChallenge, "email");
+      assert.ok(sentEmailCodes.get(second.email));
+      assert.equal((await check(secondChallenge, "email", sentEmailCodes.get(second.email))).status, 200);
+      assert.equal(sendRequests, 3);
+      assert.equal(tokenRequests, 2);
       await send(challengeId, "sms");
       assert.equal((await check(challengeId, "sms", "111111")).status, 400);
       assert.equal((await check(challengeId, "sms", "246810")).status, 200);
