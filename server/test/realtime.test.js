@@ -19,7 +19,6 @@ const evidenceRoutes = require("../routes/evidence");
 const User = require("../models/User");
 const Emergency = require("../models/Emergency");
 const Evidence = require("../models/Evidence");
-const Otp = require("../models/Otp");
 const configureSocketAdapter = require("../services/socket-adapter");
 const { initPresence } = require("../services/presence");
 const { initEvidenceUploads } = require("../routes/evidence-uploads");
@@ -320,27 +319,21 @@ test("SOS retries, late dispatch, mission recovery, transcript privacy and verif
     assert.equal(await Emergency.exists({ _id: incident.id, "responders.needsDelivery": true }), null);
   });
 
-  await t.test("only account-email verification unlocks a volunteer application", async () => {
-    process.env.ADMIN_EMAILS = "new@example.test";
-    const signup = await fetch(`${base}/api/auth/signup`, {
+  await t.test("legacy accounts can sign in without losing SOS access", async () => {
+    const signin = await fetch(`${base}/api/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: "New account", email: "new@example.test", phone: "12345678", password }),
+      body: JSON.stringify({ email: "victim@example.test", password }),
     });
-    const auth = await signup.json();
-    assert.equal(auth.user.role, "user");
-    const post = (route, data) => fetch(`${base}/api/auth/${route}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${auth.token}` },
-      body: JSON.stringify(data),
+    assert.equal(signin.status, 200);
+    const auth = await signin.json();
+    assert.equal(auth.user.id, victim.id);
+    const legacy = await socketFor(auth);
+    assert.equal((await request(legacy, "sync-emergency")).success, true);
+    const existing = await fetch(`${base}/api/auth/profile`, {
+      headers: { Authorization: `Bearer ${victim.token}` },
     });
-    const application = { fullName: "New account", city: "Test city", availability: "Weekends" };
-    assert.equal((await post("apply-volunteer", application)).status, 403);
-    await Otp.saveOtp("new@example.test", "123456");
-    assert.equal((await post("verify-volunteer-otp", { email: "different@example.test", otp: "123456" })).status, 400);
-    const verify = await post("verify-volunteer-otp", { email: "new@example.test", otp: "123456" });
-    assert.equal((await verify.json()).valid, true);
-    assert.equal((await post("apply-volunteer", application)).status, 200);
+    assert.equal(existing.status, 200);
   });
 
   await t.test("evidence stays owner-scoped and supports ranges for both storage formats", async () => {

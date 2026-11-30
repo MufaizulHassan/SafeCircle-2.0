@@ -17,9 +17,21 @@ const userSchema = new mongoose.Schema({
     type: String,
     required: true
   },
+  verifiedPhone: { type: String, select: false },
+  phoneVerifiedAt: Date,
+  emailVerifiedAt: Date,
+  termsAcceptedAt: Date,
+  termsVersion: String,
+  sessionVersion: { type: Number, default: 0 },
+  identityReview: {
+    reviewedAt: Date,
+    reviewer: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    applicationAt: Date,
+  },
   password: {
     type: String,
-    required: true
+    required: true,
+    select: false,
   },
   trustedContacts: [
     {
@@ -42,7 +54,6 @@ const userSchema = new mongoose.Schema({
     note: String,
     emergencyContactName: String,
     emergencyContactPhone: String,
-    idProof: String,
     submittedAt: Date,
   },
   volunteerStatus: {
@@ -59,6 +70,12 @@ const userSchema = new mongoose.Schema({
     type: Date,
     default: Date.now
   }
+});
+
+// Legacy numbers stay untouched. Only ownership-verified, canonical numbers are indexed.
+userSchema.index({ verifiedPhone: 1 }, {
+  unique: true,
+  partialFilterExpression: { verifiedPhone: { $type: "string" } },
 });
 
 module.exports = mongoose.model("User", userSchema);

@@ -96,18 +96,11 @@
               <input id="vEmail" type="email" placeholder="you@example.com" />
             </div>
 
-            <!-- ⭐ OTP BOX -->
-            <div class="otp-box">
-              <input type="text" id="vOtp" aria-label="Email verification code" placeholder="6-digit OTP" />
-              <button type="button" id="sendVolOtp">Send OTP</button>
-            </div>
-            <p id="otpStatus" role="status"></p>
-            <!-- ⭐ END OTP BOX -->
-
             <div class="form-row">
               <label for="vPhone">Phone *</label>
-              <input id="vPhone" type="tel" required />
+              <input id="vPhone" type="tel" maxlength="30" required />
             </div>
+            <section class="form-row full auth-verification" id="volunteerVerification"></section>
 
             <div class="form-row">
               <label for="vCity">City / Area *</label>
@@ -116,7 +109,7 @@
 
             <div class="form-row">
               <label for="vAge">Age</label>
-              <input id="vAge" type="number" min="16" max="80" />
+              <input id="vAge" type="number" min="18" max="120" required />
             </div>
 
             <div class="form-row">
@@ -133,7 +126,7 @@
             <div class="form-row">
               <label for="vTransport">Transport</label>
               <select id="vTransport">
-                <option value="">No vehicle</option>
+                <option value="No vehicle">No vehicle</option>
                 <option value="bike">Bike</option>
                 <option value="car">Car</option>
               </select>
@@ -141,33 +134,30 @@
 
             <div class="form-row">
               <label for="vLang">Languages</label>
-              <input id="vLang" type="text" placeholder="Hindi, English" />
+              <input id="vLang" type="text" maxlength="160" placeholder="Hindi, English" />
             </div>
 
             <div class="form-row full">
               <label for="vNotes">Short note (optional)</label>
-              <textarea id="vNotes" rows="3"></textarea>
+              <textarea id="vNotes" rows="3" maxlength="500"></textarea>
             </div>
 
             <div class="form-row">
               <label for="vEmergencyName">Emergency contact name</label>
-              <input id="vEmergencyName" type="text" />
+              <input id="vEmergencyName" type="text" maxlength="100" required />
             </div>
 
             <div class="form-row">
               <label for="vEmergencyPhone">Emergency contact phone</label>
-              <input id="vEmergencyPhone" type="tel" />
+              <input id="vEmergencyPhone" type="tel" maxlength="30" required />
             </div>
 
-            <div class="form-row full">
-              <label for="vProof">ID (optional)</label>
-              <input id="vProof" type="text" placeholder="Aadhar / DL" />
-            </div>
+            <p class="form-row full">A reviewer will check your identity in person. Keep your ID number and images private.</p>
 
           </div>
 
           <div class="check-group">
-            <input id="volAgree" type="checkbox" />
+            <input id="volAgree" type="checkbox" required />
             <label for="volAgree">I agree to SafeCircle guidelines.</label>
           </div>
 
@@ -176,7 +166,7 @@
             <button type="button" id="volClear" class="secondary-btn">Clear</button>
           </div>
 
-          <p id="volunteerStatus" class="status-text"></p>
+          <p id="volunteerStatus" class="status-text" role="status"></p>
         </form>
 
       </section>
@@ -184,8 +174,8 @@
       <aside class="side-note card">
         <h3>What happens next :</h3>
         <ul>
-          <li>Your profile is stored locally.</li>
-          <li>Admin verification + OTP required in future.</li>
+          <li>Verify your account email and mobile.</li>
+          <li>A reviewer checks your identity in person before granting access.</li>
           <li>You’ll receive alerts only when in range.</li>
         </ul>
       </aside>
@@ -195,7 +185,7 @@
     <footer class="footer">SafeCircle — community first. Demo only.</footer>
   </div>
 
-  <script src="js/volunteer.js"></script>
+  <script type="module" src="js/volunteer.js"></script>
   <script src="js/navbar.js"></script>
 </body>
 </html>

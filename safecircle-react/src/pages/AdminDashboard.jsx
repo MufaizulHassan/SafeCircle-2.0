@@ -40,7 +40,7 @@ function volunteerPopup(name) {
 }
 
 export default function AdminDashboard() {
-  const { token } = useSelector((state) => state.auth);
+  const { token, user } = useSelector((state) => state.auth);
   const dispatch = useDispatch();
 
   const { alerts, onlineVolunteers, liveAI, alertSeverities } = useSelector(
@@ -50,6 +50,11 @@ export default function AdminDashboard() {
   const [connectionState, setConnectionState] = useState("syncing");
   const [users, setUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(true);
+  const [privilegedAction, setPrivilegedAction] = useState(null);
+  const [adminPassword, setAdminPassword] = useState("");
+  const [attested, setAttested] = useState(false);
+  const [privilegedError, setPrivilegedError] = useState("");
+  const [privilegedBusy, setPrivilegedBusy] = useState(false);
 
   const mapRef = useRef(null);
   const mapInstance = useRef(null);
@@ -201,19 +206,34 @@ export default function AdminDashboard() {
     if (token) loadUsers();
   }, [token]);
 
-  const handleRoleChange = async (userId, newRole) => {
+  const beginPrivilegedAction = (userId, role) => {
+    setPrivilegedAction({ userId, role });
+    setAdminPassword("");
+    setAttested(false);
+    setPrivilegedError("");
+  };
+
+  const confirmPrivilegedAction = async (event) => {
+    event.preventDefault();
+    const { userId, role } = privilegedAction;
+    const endpoint = role ? "role" : "identity-review";
+    setPrivilegedBusy(true);
+    setPrivilegedError("");
     try {
-      const response = await apiFetch(`/api/auth/users/${userId}/role`, {
+      const response = await apiFetch(`/api/auth/users/${userId}/${endpoint}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ role: newRole }),
+        body: JSON.stringify({ ...(role ? { role } : { confirmInPerson: attested }), currentPassword: adminPassword }),
       });
       const result = await response.json();
-      if (!response.ok || !result.success) throw new Error(result.message || "Role update failed");
+      if (!response.ok || !result.success) throw new Error(result.message || "The change could not be saved.");
       setUsers((prev) => prev.map((u) => (u._id === userId ? result.user : u)));
+      setPrivilegedAction(null);
     } catch (err) {
-      console.warn("Role update failed:", err);
-      alert(err.message);
+      setPrivilegedError(err.message);
+    } finally {
+      setAdminPassword("");
+      setPrivilegedBusy(false);
     }
   };
 
@@ -553,12 +573,13 @@ export default function AdminDashboard() {
                       <select
                         id={`role-${u._id}`}
                         value={u.role}
-                        onChange={(e) => handleRoleChange(u._id, e.target.value)}
+                        onChange={(e) => beginPrivilegedAction(u._id, e.target.value)}
+                        disabled={privilegedBusy || u._id === user?.id}
                         className={`role-select role-select--${u.role}`}
                       >
                         <option value="user">User</option>
-                        <option value="volunteer">Volunteer</option>
-                        <option value="admin">Admin</option>
+                        <option value="volunteer" disabled={u.role !== "volunteer" && !u.identityReview?.reviewedAt}>Volunteer</option>
+                        <option value="admin" disabled={u.role !== "admin" && !u.identityReview?.reviewedAt}>Admin</option>
                       </select>
                     </div>
                   </div>
@@ -594,17 +615,39 @@ export default function AdminDashboard() {
                           </strong>
                         </div>
                       </div>
-                      {u.volunteerApplication.idProof && (
-                        <div className="admin-app-note">
-                          <span>🆔 ID Reference:</span> {u.volunteerApplication.idProof}
-                        </div>
-                      )}
+                      <div className="admin-app-note">
+                        <strong>Applicant name</strong> {u.volunteerApplication.fullName}
+                        <p>{u.emailVerifiedAt && u.phoneVerifiedAt ? "Email and mobile verified" : "Contact verification pending"}</p>
+                        {u.identityReview?.reviewedAt ? <p className="auth-check-status">In-person identity review recorded</p> : (
+                          <button type="button" className="auth-secondary-btn" disabled={privilegedBusy || !u.emailVerifiedAt || !u.phoneVerifiedAt}
+                            onClick={() => beginPrivilegedAction(u._id)}>
+                            Record in-person identity review
+                          </button>
+                        )}
+                      </div>
                       {u.volunteerApplication.note && (
                         <div className="admin-app-note">
                           <span>📝 Applicant Note:</span> {u.volunteerApplication.note}
                         </div>
                       )}
                     </div>
+                  )}
+                  {privilegedAction?.userId === u._id && (
+                    <form className="auth-verification" onSubmit={confirmPrivilegedAction}>
+                      <h3>{privilegedAction.role ? `Confirm role change to ${privilegedAction.role}` : "Confirm identity review"}</h3>
+                      {!privilegedAction.role && <label className="auth-terms-label">
+                        <input type="checkbox" checked={attested} required onChange={(event) => setAttested(event.target.checked)} />
+                        I met the applicant and matched their name and appearance to an original photo ID without recording the ID details.
+                      </label>}
+                      <label htmlFor={`admin-password-${u._id}`}>Administrator password</label>
+                      <input id={`admin-password-${u._id}`} className="auth-input" type="password" autoComplete="current-password"
+                        required value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} />
+                      {privilegedError && <p className="auth-field-error" role="alert">{privilegedError}</p>}
+                      <button type="submit" className="auth-secondary-btn" disabled={privilegedBusy}>Confirm</button>
+                      <button type="button" className="auth-link-btn" disabled={privilegedBusy} onClick={() => {
+                        setPrivilegedAction(null); setAdminPassword("");
+                      }}>Cancel</button>
+                    </form>
                   )}
                 </div>
               ))}

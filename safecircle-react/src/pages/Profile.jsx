@@ -2,9 +2,11 @@ import { useState, useEffect } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import { setAuth } from "../redux/slices/authSlice";
 import { apiFetch } from "../api/fetch";
+import ContactVerification from "../components/ContactVerification";
+import { normalizeMobile, passwordError } from "../auth/rules.mjs";
 
 export default function Profile() {
-  const { token } = useSelector((state) => state.auth);
+  const { token, user } = useSelector((state) => state.auth);
   const dispatch = useDispatch();
 
   const [profileData, setProfileData] = useState(null);
@@ -18,6 +20,7 @@ export default function Profile() {
   });
   const [message, setMessage] = useState("");
   const [saveLoading, setSaveLoading] = useState(false);
+  const [editMobile, setEditMobile] = useState(false);
 
   const [pwForm, setPwForm] = useState({
     currentPassword: "",
@@ -65,10 +68,10 @@ export default function Profile() {
     setSaveLoading(true);
 
     const trustedContacts = [];
-    if (form.contact1Name && form.contact1Phone) {
+    if (form.contact1Name || form.contact1Phone) {
       trustedContacts.push({ name: form.contact1Name, phone: form.contact1Phone });
     }
-    if (form.contact2Name && form.contact2Phone) {
+    if (form.contact2Name || form.contact2Phone) {
       trustedContacts.push({ name: form.contact2Name, phone: form.contact2Phone });
     }
 
@@ -101,6 +104,8 @@ export default function Profile() {
       setPwMessage("⚠️ New passwords do not match");
       return;
     }
+    const weak = passwordError(pwForm.newPassword, profileData);
+    if (weak) return setPwMessage(weak);
 
     setPwLoading(true);
     try {
@@ -110,11 +115,13 @@ export default function Profile() {
         body: JSON.stringify({
           currentPassword: pwForm.currentPassword,
           newPassword: pwForm.newPassword,
+          confirmPassword: pwForm.confirmNewPassword,
         }),
       });
       const data = await res.json();
       setPwMessage(data.success ? "✅ Password changed successfully" : data.message || "Password update failed");
       if (data.success) {
+        if (data.token) dispatch(setAuth({ user: data.user, token: data.token }));
         setPwForm({ currentPassword: "", newPassword: "", confirmNewPassword: "" });
       }
     } catch {
@@ -232,10 +239,25 @@ export default function Profile() {
                 name="phone"
                 value={form.phone}
                 onChange={handleChange}
+                readOnly={!editMobile}
                 placeholder="10-digit mobile number"
                 required
               />
+              <button className="auth-link-btn" type="button" onClick={() => {
+                setEditMobile(!editMobile);
+                if (editMobile) setForm({ ...form, phone: profileData.phone });
+              }}>{editMobile ? "Cancel mobile verification" : profileData.phoneVerifiedAt ? "Change verified mobile" : "Verify or change mobile"}</button>
             </div>
+            {editMobile && <ContactVerification key={normalizeMobile(form.phone)} email={profileData.email}
+              phone={form.phone} account onVerified={(_challenge, details) => {
+                if (!details) return;
+                setProfileData({ ...profileData, ...details });
+                setForm((current) => ({ ...current, phone: details.phone }));
+                const updatedUser = { ...user, phone: details.phone, emailVerifiedAt: details.emailVerifiedAt, phoneVerifiedAt: details.phoneVerifiedAt };
+                dispatch(setAuth({ user: updatedUser, token }));
+                setEditMobile(false);
+                setMessage("Email and mobile verified.");
+              }} />}
 
             <div className="form-divider">
               <span>TRUSTED EMERGENCY CONTACTS</span>

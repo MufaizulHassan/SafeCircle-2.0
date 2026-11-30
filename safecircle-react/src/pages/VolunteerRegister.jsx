@@ -1,15 +1,17 @@
-import { useState } from "react";
-import { useSelector } from "react-redux";
+import { useEffect, useState } from "react";
+import { useDispatch, useSelector } from "react-redux";
 import { Link } from "react-router-dom";
 import { apiFetch } from "../api/fetch";
+import ContactVerification from "../components/ContactVerification";
+import { normalizeMobile, nameError } from "../auth/rules.mjs";
+import { setAuth } from "../redux/slices/authSlice";
 
 export default function VolunteerRegister() {
   const { token, user } = useSelector((state) => state.auth);
+  const dispatch = useDispatch();
 
   const [form, setForm] = useState({
     fullName: user?.name || "",
-    email: user?.email || "",
-    otp: "",
     phone: user?.phone || "",
     city: "",
     age: "",
@@ -19,79 +21,72 @@ export default function VolunteerRegister() {
     note: "",
     emergencyContactName: "",
     emergencyContactPhone: "",
-    idProof: "",
     agree: false,
   });
 
-  const [otpSent, setOtpSent] = useState(false);
-  const [otpVerified, setOtpVerified] = useState(false);
-  const [otpMessage, setOtpMessage] = useState("");
   const [status, setStatus] = useState(user?.volunteerStatus || "none");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
+  const [errors, setErrors] = useState({});
+  const [account, setAccount] = useState(user);
+  const mobile = normalizeMobile(form.phone);
+  const verified = Boolean(mobile && normalizeMobile(account?.phone || "") === mobile && account?.emailVerifiedAt && account?.phoneVerifiedAt);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    apiFetch("/api/auth/profile", { headers: { Authorization: `Bearer ${token}` }, signal: abort.signal })
+      .then((res) => res.json()).then((data) => {
+        if (abort.signal.aborted || !data.success) return;
+        setAccount(data.user);
+        setStatus(data.user.volunteerStatus);
+      }).catch(() => {});
+    return () => abort.abort();
+  }, [token]);
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
     setForm({ ...form, [name]: type === "checkbox" ? checked : value });
+    setErrors({ ...errors, [name]: "" });
   };
 
-  const handleSendOtp = async () => {
-    if (!form.email) return setOtpMessage("Enter an email first");
-    try {
-      const res = await apiFetch("/api/auth/send-volunteer-otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ email: form.email }),
-      });
-      const data = await res.json();
-      setOtpSent(res.ok && data.success);
-      setOtpMessage(data.message || "OTP sent to your email");
-    } catch {
-      setOtpMessage("Could not send OTP — server offline");
-    }
-  };
-
-  const handleVerifyOtp = async () => {
-    try {
-      const res = await apiFetch("/api/auth/verify-volunteer-otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ email: form.email, otp: form.otp }),
-      });
-      const data = await res.json();
-      if (data.valid) {
-        setOtpVerified(true);
-        setOtpMessage("✅ Email verified successfully");
-      } else {
-        setOtpMessage(data.message || "❌ Incorrect or expired OTP");
-      }
-    } catch {
-      setOtpMessage("Could not verify OTP — server offline");
-    }
+  const saveContact = (_challenge, data) => {
+    if (!data) return;
+    const details = { phone: data.phone, emailVerifiedAt: data.emailVerifiedAt, phoneVerifiedAt: data.phoneVerifiedAt };
+    setAccount({ ...account, ...details });
+    setForm((current) => ({ ...current, phone: data.phone }));
+    dispatch(setAuth({ token, user: { ...user, ...details } }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setMessage("");
     if (!form.agree) return setMessage("Please agree to the SafeCircle community guidelines");
-    if (!otpVerified) return setMessage("Verify your account email before applying.");
+    if (!verified) return setMessage("Verify your email and mobile before applying.");
+    const invalid = {
+      fullName: nameError(form.fullName),
+      emergencyContactName: nameError(form.emergencyContactName),
+      emergencyContactPhone: !normalizeMobile(form.emergencyContactPhone)
+        ? "Enter a valid Indian mobile number."
+        : normalizeMobile(form.emergencyContactPhone) === mobile ? "Use a number other than your own." : "",
+    };
+    setErrors(invalid);
+    if (Object.values(invalid).some(Boolean)) return;
 
     setLoading(true);
     try {
+      const application = { ...form };
+      delete application.phone;
       const res = await apiFetch("/api/auth/apply-volunteer", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify(form),
+        body: JSON.stringify(application),
       });
       const data = await res.json();
       if (data.success) {
         setStatus("pending");
         setMessage("✅ Application submitted! Admin will review it shortly.");
       } else {
-        if (res.status === 403) {
-          setOtpVerified(false);
-          setOtpSent(false);
-        }
+        setErrors(Object.fromEntries((data.errors || []).map(({ field, message: reason }) => [field, reason])));
         setMessage(data.message || "Submission failed");
       }
     } catch {
@@ -131,7 +126,7 @@ export default function VolunteerRegister() {
           <h2>Application Under Review</h2>
           <p className="vr-status-desc">
             Thank you for stepping up to protect your community. Our administrative team is
-            reviewing your credentials and background information.
+            reviewing your application and will arrange an in-person identity check.
           </p>
           <div className="vr-review-timeline">
             <div className="timeline-step completed">
@@ -150,6 +145,7 @@ export default function VolunteerRegister() {
           <p className="status-note" style={{ marginTop: "16px" }}>
             You will receive notification once your profile is verified.
           </p>
+          {!verified && <Link className="auth-accent-link" to="/profile">Verify your account email and mobile</Link>}
         </div>
       </div>
     );
@@ -162,7 +158,7 @@ export default function VolunteerRegister() {
         <div className="vr-header-flex">
           <h1 className="vr-title">Apply to volunteer</h1>
           <p className="vr-subtitle">
-            Verify your account email and tell us how you can help respond to nearby alerts.
+            Verify your contact details and tell us how you can help respond to nearby alerts.
           </p>
         </div>
       </div>
@@ -184,7 +180,7 @@ export default function VolunteerRegister() {
           <div className="vr-section">
             <div>
               <h2>Contact details</h2>
-              <p>Verify your account email before submitting.</p>
+              <p>Both contact channels must be verified before you apply.</p>
             </div>
 
             <div className="vr-grid-2">
@@ -196,8 +192,12 @@ export default function VolunteerRegister() {
                   value={form.fullName}
                   onChange={handleChange}
                   placeholder="e.g. Priya Sharma"
+                  maxLength={100}
+                  aria-invalid={Boolean(errors.fullName)}
+                  aria-describedby={errors.fullName ? "vr-name-error" : undefined}
                   required
                 />
+                {errors.fullName && <small id="vr-name-error" className="auth-field-error">{errors.fullName}</small>}
               </div>
 
               <div className="form-group">
@@ -207,6 +207,8 @@ export default function VolunteerRegister() {
                   name="phone"
                   value={form.phone}
                   onChange={handleChange}
+                  type="tel"
+                  maxLength={30}
                   placeholder="10-digit primary number"
                   required
                 />
@@ -214,43 +216,21 @@ export default function VolunteerRegister() {
             </div>
 
             <div className="form-group">
-              <label htmlFor="vr-email">Email Address & Verification *</label>
+              <label htmlFor="vr-email">Account email</label>
               <input
                 id="vr-email"
                 name="email"
                 type="email"
-                value={form.email}
+                value={account?.email || ""}
                 readOnly
                 placeholder="you@example.com"
                 required
               />
 
-              <div className="vr-otp-group">
-                <input
-                  name="otp"
-                  value={form.otp}
-                  onChange={handleChange}
-                  placeholder="6-digit verification code"
-                  maxLength={6}
-                  disabled={otpVerified}
-                  className="vr-otp-input"
-                />
-                {otpVerified ? (
-                  <button type="button" className="otp-btn otp-btn--verified" disabled>
-                    ✅ Email Verified
-                  </button>
-                ) : otpSent ? (
-                  <button type="button" className="otp-btn otp-btn--verify" onClick={handleVerifyOtp}>
-                    Verify OTP
-                  </button>
-                ) : (
-                  <button type="button" className="otp-btn otp-btn--send" onClick={handleSendOtp}>
-                    Send OTP Code
-                  </button>
-                )}
-              </div>
-              {otpMessage && <p className="vr-otp-feedback">{otpMessage}</p>}
             </div>
+            {verified ? <p className="auth-check-status" role="status">Email and mobile verified</p> : (
+              <ContactVerification key={mobile} email={account?.email || ""} phone={mobile} account onVerified={saveContact} />
+            )}
           </div>
 
           {/* Section 2: Deployment & Logistics */}
@@ -277,7 +257,7 @@ export default function VolunteerRegister() {
                   name="age"
                   type="number"
                   min="18"
-                  max="80"
+                  max="120"
                   value={form.age}
                   onChange={handleChange}
                   placeholder="e.g. 24"
@@ -345,7 +325,7 @@ export default function VolunteerRegister() {
 
           {/* Section 3: Emergency Contacts & ID */}
           <div className="vr-section">
-            <h2>Emergency contact and ID</h2>
+            <h2>Emergency contact</h2>
 
             <div className="vr-grid-2">
               <div className="form-group">
@@ -356,7 +336,12 @@ export default function VolunteerRegister() {
                   value={form.emergencyContactName}
                   onChange={handleChange}
                   placeholder="Guardian / Family contact"
+                  maxLength={100}
+                  aria-invalid={Boolean(errors.emergencyContactName)}
+                  aria-describedby={errors.emergencyContactName ? "vr-contact-name-error" : undefined}
+                  required
                 />
+                {errors.emergencyContactName && <small id="vr-contact-name-error" className="auth-field-error">{errors.emergencyContactName}</small>}
               </div>
 
               <div className="form-group">
@@ -367,20 +352,17 @@ export default function VolunteerRegister() {
                   value={form.emergencyContactPhone}
                   onChange={handleChange}
                   placeholder="10-digit mobile number"
+                  type="tel"
+                  maxLength={30}
+                  aria-invalid={Boolean(errors.emergencyContactPhone)}
+                  aria-describedby={errors.emergencyContactPhone ? "vr-contact-phone-error" : undefined}
+                  required
                 />
+                {errors.emergencyContactPhone && <small id="vr-contact-phone-error" className="auth-field-error">{errors.emergencyContactPhone}</small>}
               </div>
             </div>
 
-            <div className="form-group">
-              <label htmlFor="vr-idproof">Government ID Number (Optional)</label>
-              <input
-                id="vr-idproof"
-                name="idProof"
-                value={form.idProof}
-                onChange={handleChange}
-                placeholder="Aadhaar / Voter ID / Driver License reference"
-              />
-            </div>
+            <p>A reviewer will check your identity in person before granting responder access. Keep your ID number and images private.</p>
           </div>
 
           {/* Guidelines Agreement */}

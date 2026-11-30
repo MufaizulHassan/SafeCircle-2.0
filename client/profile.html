@@ -178,7 +178,9 @@
 
           <div class="profile-field">
             <label class="profile-label" for="editPhone">Phone Number</label>
-            <input type="tel" id="editPhone" class="profile-input" placeholder="Your phone" />
+            <input type="tel" id="editPhone" class="profile-input" placeholder="Your phone" maxlength="30" readonly />
+            <button type="button" id="editMobileBtn" class="secondary-btn">Verify or change mobile</button>
+            <section id="profileVerification" class="auth-verification" hidden></section>
           </div>
 
           <hr class="section-divider">
@@ -244,6 +246,6 @@
   <script src="js/navbar.js"></script>
   <script src="js/auth-guard.js"></script>
     <script>requireLogin();</script>
-  <script src="js/profile.js"></script>
+  <script type="module" src="js/profile.js"></script>
 </body>
 </html>

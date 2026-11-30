@@ -1,7 +1,7 @@
-// client/js/profile.js
-console.log("profile.js loaded");
+import { passwordError } from "/shared/auth/rules.mjs";
+import { mountLegacyVerification } from "/shared/auth/verification.mjs";
 
-const token = localStorage.getItem("sc_token");
+let token = localStorage.getItem("sc_token");
 const userRaw = localStorage.getItem("sc_user");
 
 // redirect if not logged in
@@ -9,7 +9,30 @@ if (!token || !userRaw) {
   window.location.href = "login.html";
 }
 
-const user = JSON.parse(userRaw);
+const phoneInput = document.getElementById("editPhone");
+const panel = document.getElementById("profileVerification");
+const mobileButton = document.getElementById("editMobileBtn");
+let storedPhone = "";
+let resetMobile;
+mobileButton.addEventListener("click", () => {
+  panel.hidden = !panel.hidden;
+  phoneInput.readOnly = panel.hidden;
+  mobileButton.textContent = panel.hidden ? "Verify or change mobile" : "Cancel mobile verification";
+  if (panel.hidden) {
+    resetMobile?.();
+    phoneInput.value = storedPhone;
+  } else if (!resetMobile) {
+    resetMobile = mountLegacyVerification(panel, {
+      token, phone: phoneInput, email: document.getElementById("editEmail"),
+      onVerified: (_challenge, details) => {
+        if (!details) return;
+        storedPhone = phoneInput.value = details.phone;
+        document.getElementById("profileStatus").textContent = "Email and mobile verified.";
+        mobileButton.click();
+      },
+    });
+  }
+});
 
 // ===== LOAD PROFILE =====
 async function loadProfile() {
@@ -45,7 +68,7 @@ async function loadProfile() {
     // fill form
     document.getElementById("editName").value = u.name;
     document.getElementById("editEmail").value = u.email;
-    document.getElementById("editPhone").value = u.phone || "";
+    storedPhone = phoneInput.value = u.phone || "";
 
     // fill trusted contacts
     if (u.trustedContacts && u.trustedContacts[0]) {
@@ -68,8 +91,8 @@ document.getElementById("saveProfileBtn").addEventListener("click", async () => 
   status.style.color = "#ffffff";
   status.textContent = "Saving...";
 
-  const name = document.getElementById("editName").value.trim();
-  const phone = document.getElementById("editPhone").value.trim();
+  const name = document.getElementById("editName").value;
+  const phone = phoneInput.value;
 
   const contacts = [];
   const c1n = document.getElementById("c1Name").value.trim();
@@ -77,8 +100,8 @@ document.getElementById("saveProfileBtn").addEventListener("click", async () => 
   const c2n = document.getElementById("c2Name").value.trim();
   const c2p = document.getElementById("c2Phone").value.trim();
 
-  if (c1n && c1p) contacts.push({ name: c1n, phone: c1p });
-  if (c2n && c2p) contacts.push({ name: c2n, phone: c2p });
+  if (c1n || c1p) contacts.push({ name: c1n, phone: c1p });
+  if (c2n || c2p) contacts.push({ name: c2n, phone: c2p });
 
   if (!name) {
     status.style.color = "#ff9aa2";
@@ -101,6 +124,7 @@ document.getElementById("saveProfileBtn").addEventListener("click", async () => 
     if (data.success) {
       // update localStorage
       localStorage.setItem("sc_token", data.token);
+      token = data.token;
       localStorage.setItem("sc_user", JSON.stringify(data.user));
 
       status.style.color = "#9fffba";
@@ -134,9 +158,9 @@ document.getElementById("changePassBtn").addEventListener("click", async () => {
   status.style.color = "#ffffff";
   status.textContent = "Updating...";
 
-  const currentPassword = document.getElementById("currentPass").value.trim();
-  const newPassword = document.getElementById("newPass").value.trim();
-  const confirmPassword = document.getElementById("confirmPass").value.trim();
+  const currentPassword = document.getElementById("currentPass").value;
+  const newPassword = document.getElementById("newPass").value;
+  const confirmPassword = document.getElementById("confirmPass").value;
 
   if (!currentPassword || !newPassword || !confirmPassword) {
     status.style.color = "#ff9aa2";
@@ -150,9 +174,10 @@ document.getElementById("changePassBtn").addEventListener("click", async () => {
     return;
   }
 
-  if (newPassword.length < 6) {
+  const weak = passwordError(newPassword);
+  if (weak) {
     status.style.color = "#ff9aa2";
-    status.textContent = "New password must be at least 6 characters.";
+    status.textContent = weak;
     return;
   }
 
@@ -163,12 +188,17 @@ document.getElementById("changePassBtn").addEventListener("click", async () => {
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`
       },
-      body: JSON.stringify({ currentPassword, newPassword })
+      body: JSON.stringify({ currentPassword, newPassword, confirmPassword })
     });
 
     const data = await res.json();
 
     if (data.success) {
+      token = data.token;
+      localStorage.setItem("sc_token", token);
+      localStorage.setItem("sc_user", JSON.stringify(data.user));
+      // Reload the shared verification controls with the rotated session.
+      if (resetMobile) window.location.reload();
       status.style.color = "#9fffba";
       status.textContent = "✅ Password changed successfully!";
       document.getElementById("currentPass").value = "";

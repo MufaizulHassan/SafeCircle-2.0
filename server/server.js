@@ -9,14 +9,16 @@ require("dotenv").config();
 const mongoose = require("mongoose");
 const Emergency = require("./models/Emergency");
 const User = require("./models/User");
-const Otp = require("./models/Otp");
 const Evidence = require("./models/Evidence");
+const { initVerification } = require("./services/contact-verification");
 const { initEvidenceUploads } = require("./routes/evidence-uploads");
 const { initPresence } = require("./services/presence");
 const configureSocketAdapter = require("./services/socket-adapter");
 const { startEvidenceCleanup } = require("./services/evidence-storage");
 
 const app = express();
+// Render terminates requests at its trusted edge. Local clients connect directly.
+if (process.env.RENDER === "true") app.set("trust proxy", 1);
 const http = require("http").createServer(app);
 let ready = false;
 let stopEvidenceCleanup;
@@ -26,7 +28,14 @@ const io = require("socket.io")(http, {
 });
 app.set("io", io);
 
-app.use(helmet());
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      scriptSrc: ["'self'", "https://challenges.cloudflare.com"],
+      frameSrc: ["https://challenges.cloudflare.com"],
+    },
+  },
+}));
 app.use(cors({ origin: process.env.CLIENT_URL || "*" }));
 app.get("/healthz", (_req, res) => res.sendStatus(200));
 app.get("/readyz", async (_req, res) => {
@@ -48,6 +57,7 @@ app.get("/readyz", async (_req, res) => {
 const connectDB = require("./db");
 
 // ===== MIDDLEWARE =====
+app.use("/api/auth", express.json({ limit: "16kb" }));
 app.use(express.json({ limit: "20mb" }));
 
 // express-mongo-sanitize is INCOMPATIBLE with Express 5 — it crashes on
@@ -73,6 +83,11 @@ app.use((req, _res, next) => {
 // ===== ROUTES =====
 const authRoutes = require("./routes/auth");
 app.use("/api/auth", authRoutes);
+app.use("/api/auth", (error, _req, res, _next) => {
+  const status = error.status === 413 ? 413 : error.status === 400 ? 400 : 500;
+  res.status(status).set("Cache-Control", "no-store").json({ success: false, message: status === 413
+    ? "The request is too large." : "The request could not be processed." });
+});
 
 const routeRoutes = require("./routes/route");
 const systemRoutes = require("./routes/system");
@@ -83,6 +98,13 @@ app.use("/api/system", systemRoutes);
 app.use("/api/evidence", evidenceRoutes);
 app.get("/shared/evidence-recovery.js", (_req, res) => {
   res.sendFile(path.join(__dirname, "../safecircle-react/src/evidence/recovery.js"));
+});
+app.get("/shared/auth/:file", (req, res) => {
+  const files = ["rules.mjs", "verification.mjs"];
+  if (!files.includes(req.params.file)) return res.sendStatus(404);
+  res.sendFile(path.join(__dirname, "../safecircle-react/src/auth", req.params.file), {
+    headers: { "Content-Type": "text/javascript; charset=utf-8" },
+  });
 });
 
 // ===== STATIC FILES =====
@@ -102,7 +124,7 @@ async function start() {
     throw new Error("Staging requires SOCKET_ADAPTER=mongo and a staging JWT_SECRET.");
   }
   await connectDB();
-  await Promise.all([Emergency.init(), User.init(), Otp.init(), Evidence.init(), initEvidenceUploads(), initPresence()]);
+  await Promise.all([Emergency.init(), User.init(), Evidence.init(), initEvidenceUploads(), initPresence(), initVerification()]);
   await configureSocketAdapter(io, mongoose.connection.db, process.env.SOCKET_ADAPTER);
   await realtime.restoreSearches();
   stopEvidenceCleanup = startEvidenceCleanup(process.env.EVIDENCE_RETENTION_DAYS);
