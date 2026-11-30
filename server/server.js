@@ -82,7 +82,7 @@ app.use((req, _res, next) => {
 
 // ===== ROUTES =====
 const authRoutes = require("./routes/auth");
-app.use("/api/auth", authRoutes);
+app.use("/api/auth", require("./routes/auth-recovery"), authRoutes);
 app.use("/api/auth", (error, _req, res, _next) => {
   const status = error.status === 413 ? 413 : error.status === 400 ? 400 : 500;
   res.status(status).set("Cache-Control", "no-store").json({ success: false, message: status === 413
