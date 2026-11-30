@@ -1,180 +1,102 @@
-// js/auth.js
-console.log("auth.js loaded");
+import { contactErrors, emailError, nameError, normalizeMobile, passwordError } from "/shared/auth/rules.mjs";
+import { authRequest, mountLegacyVerification, reportField } from "/shared/auth/verification.mjs";
 
-// ================== TRUSTED CONTACTS SAVE HELPER ==================
-function saveTrustedContacts(userId, contacts) {
-  let all = JSON.parse(localStorage.getItem("safe_circle_contacts") || "{}");
-  all[userId] = contacts;
-  localStorage.setItem("safe_circle_contacts", JSON.stringify(all));
-  console.log("Saved contacts for:", userId, contacts);
+const field = (id) => document.getElementById(id);
+const signup = field("signupForm");
+const login = field("loginForm");
+if (signup || login) window.redirectIfLoggedIn?.();
+
+function saveSession(data) {
+  localStorage.setItem("sc_token", data.token);
+  localStorage.setItem("sc_user", JSON.stringify(data.user));
+  window.location.href = "index.html";
 }
 
-// ================== SIGNUP FORM (USER) ==================
-document.addEventListener("DOMContentLoaded", () => {
-  const signupForm = document.getElementById("signupForm");
-  const signupStatus = document.getElementById("signupStatus");
+if (signup) {
+  const button = signup.querySelector('[type="submit"]');
+  const status = field("signupStatus");
+  const ids = {
+    name: "fullName", email: "email", phone: "phone", password: "password",
+    confirmPassword: "confirmPassword", termsAccepted: "terms",
+  };
+  let challengeId = "";
+  const touched = new Set();
+  signup.noValidate = true;
+  mountLegacyVerification(field("signupVerification"), {
+    email: field("email"), phone: field("phone"), onVerified: (proof) => { challengeId = proof; },
+  });
 
-  if (signupForm && signupStatus) {
-    signupForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-
-      const name = document.getElementById("fullName").value.trim();
-      const email = document.getElementById("email").value.trim();
-      const phone = document.getElementById("phone").value.trim();
-      const pass = document.getElementById("password").value.trim();
-      const cpass = document.getElementById("confirmPassword").value.trim();
-
-      // trusted contacts
-      const c1n = document.getElementById("contactName1")?.value.trim();
-      const c1p = document.getElementById("contactPhone1")?.value.trim();
-      const c2n = document.getElementById("contactName2")?.value.trim();
-      const c2p = document.getElementById("contactPhone2")?.value.trim();
-
-      const contacts = [];
-      if (c1n && c1p) contacts.push({ name: c1n, phone: c1p });
-      if (c2n && c2p) contacts.push({ name: c2n, phone: c2p });
-
-      signupStatus.style.color = "#ff9aa2";
-
-      // validation
-      if (!name || !email || !phone || !pass || !cpass) {
-        signupStatus.textContent = "Please fill all required fields.";
-        return;
-      }
-
-      if (pass !== cpass) {
-        signupStatus.textContent = "Passwords do not match.";
-        return;
-      }
-
-      signupStatus.style.color = "#ffffff";
-      signupStatus.textContent = "Creating account...";
-
-      try {
-        const res = await fetch("/api/auth/signup", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name,
-            email,
-            phone,
-            password: pass,
-            trustedContacts: contacts
-          })
-        });
-
-        const data = await res.json();
-
-        if (data.success) {
-          // save token and user info
-          localStorage.setItem("sc_token", data.token);
-          localStorage.setItem("sc_user", JSON.stringify(data.user));
-
-          signupStatus.style.color = "#9fffba";
-          signupStatus.textContent = "Account created successfully! Redirecting...";
-
-          setTimeout(() => {
-            window.location.href = "index.html";
-          }, 1200);
-
-        } else {
-          signupStatus.style.color = "#ff9aa2";
-          signupStatus.textContent = data.message || "Signup failed.";
-        }
-
-      } catch (err) {
-        signupStatus.style.color = "#ff9aa2";
-        signupStatus.textContent = "Server error. Please try again.";
-        console.error("Signup error:", err);
-      }
-    });
+  function values() {
+    const contacts = [1, 2].map((index) => ({
+      index, name: field(`contactName${index}`).value, phone: field(`contactPhone${index}`).value,
+    })).filter((contact) => contact.name.trim() || contact.phone.trim());
+    return { contacts, ...Object.fromEntries(Object.entries(ids).map(([key, id]) =>
+      [key, key === "termsAccepted" ? field(id).checked : field(id).value])) };
   }
 
-  // ================== LOGIN FORM ==================
-  const loginForm = document.getElementById("loginForm");
-
-  if (loginForm) {
-    loginForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-
-      const email = document.getElementById("loginEmail").value.trim();
-      const password = document.getElementById("loginPassword").value.trim();
-
-      if (!email || !password) {
-        alert("Please enter both email and password.");
-        return;
-      }
-
-      // show loading
-      const loginBtn = loginForm.querySelector("button[type='submit']");
-      loginBtn.textContent = "Logging in...";
-      loginBtn.disabled = true;
-
-      try {
-        const res = await fetch("/api/auth/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email, password })
-        });
-
-        const data = await res.json();
-
-        if (data.success) {
-          // save token and user
-          localStorage.setItem("sc_token", data.token);
-          localStorage.setItem("sc_user", JSON.stringify(data.user));
-
-          window.location.href = "index.html";
-
-        } else {
-          loginBtn.textContent = "Log in";
-          loginBtn.disabled = false;
-          alert(data.message || "Login failed.");
-        }
-
-      } catch (err) {
-        loginBtn.textContent = "Log in";
-        loginBtn.disabled = false;
-        alert("Server error. Please try again.");
-        console.error("Login error:", err);
-      }
-    });
+  function validate(showAll = false) {
+    const form = values();
+    const byId = {
+      fullName: nameError(form.name),
+      email: emailError(form.email),
+      phone: normalizeMobile(form.phone) ? "" : "Enter a valid Indian mobile number.",
+      password: passwordError(form.password, form),
+      confirmPassword: form.confirmPassword && form.password === form.confirmPassword ? "" : "Passwords must match.",
+      terms: form.termsAccepted ? "" : "Accept the terms to continue.",
+      contactName1: "", contactPhone1: "", contactName2: "", contactPhone2: "",
+    };
+    for (const [key, message] of Object.entries(contactErrors(form.contacts, form.phone))) {
+      const [, index, property] = key.split(".");
+      byId[`contact${property === "name" ? "Name" : "Phone"}${form.contacts[index].index}`] = message;
+    }
+    for (const [id, message] of Object.entries(byId)) {
+      if (showAll || touched.has(id)) reportField(field(id), message);
+      if (showAll) touched.add(id);
+    }
+    return Object.keys(byId).find((id) => byId[id]);
   }
 
-  // ================== VOLUNTEER FORM ==================
-  const volunteerForm = document.getElementById("volunteerForm");
-  const volunteerStatus = document.getElementById("volunteerStatus");
-
-  if (volunteerForm && volunteerStatus) {
-    volunteerForm.addEventListener("submit", (e) => {
-      e.preventDefault();
-
-      const name = document.getElementById("volName").value.trim();
-      const email = document.getElementById("volEmail").value.trim();
-      const phone = document.getElementById("volPhone").value.trim();
-      const city = document.getElementById("volCity").value.trim();
-      const age = document.getElementById("volAge").value.trim();
-      const availability = document.getElementById("volAvailability").value;
-      const agree = document.getElementById("volAgree").checked;
-
-      volunteerStatus.style.color = "#ff9aa2";
-
-      if (!name || !email || !phone || !city || !age || !availability) {
-        volunteerStatus.textContent = "Please complete all required fields.";
-        return;
+  signup.addEventListener("focusout", (event) => { touched.add(event.target.id); validate(); });
+  signup.addEventListener("input", () => validate());
+  signup.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    status.textContent = "";
+    const firstError = validate(true);
+    if (firstError) return field(firstError).focus();
+    if (!challengeId) {
+      status.textContent = "Verify your email and mobile before creating your account.";
+      return;
+    }
+    button.disabled = true;
+    try {
+      const { contacts, ...form } = values();
+      saveSession(await authRequest("signup", {
+        ...form, trustedContacts: contacts.map(({ name, phone }) => ({ name, phone })), challengeId,
+      }));
+    } catch (error) {
+      status.textContent = error.message;
+      for (const { field: key, message } of error.fields || []) {
+        if (ids[key]) reportField(field(ids[key]), message);
       }
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
 
-      if (!agree) {
-        volunteerStatus.textContent =
-          "Please agree to the guidelines before submitting.";
-        return;
-      }
-
-      volunteerStatus.textContent =
-        "Thank you for volunteering! Your demo application has been recorded.";
-      volunteerStatus.style.color = "#9fffba";
-
-      volunteerForm.reset();
-    });
-  }
-});
+if (login) {
+  const status = field("loginStatus");
+  login.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = login.querySelector('[type="submit"]');
+    button.disabled = true;
+    status.textContent = "";
+    try {
+      saveSession(await authRequest("login", { email: field("loginEmail").value, password: field("loginPassword").value }));
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}

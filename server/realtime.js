@@ -1,5 +1,5 @@
 const mongoose = require("mongoose");
-const jwt = require("jsonwebtoken");
+const { decodeSession, sessionMatchesUser } = require("./middleware/auth");
 const User = require("./models/User");
 const Emergency = require("./models/Emergency");
 const { upsertPresence, listPresence: readPresence, deletePresence, setPresenceLocation, assignPresence, PRESENCE_MS } = require("./services/presence");
@@ -284,10 +284,9 @@ function registerRealtime(io) {
 
   io.use(async (socket, next) => {
     try {
-      const decoded = jwt.verify(socket.handshake.auth?.token, process.env.JWT_SECRET);
-      if (decoded.aud || !isId(decoded.id)) return next(new Error("Authentication required"));
-      const user = await User.findById(decoded.id).select("name role");
-      if (!user) return next(new Error("Authentication required"));
+      const decoded = decodeSession(socket.handshake.auth?.token);
+      const user = await User.findById(decoded.id).select("name role sessionVersion");
+      if (!sessionMatchesUser(decoded, user)) return next(new Error("Authentication required"));
       socket.user = { id: user.id, name: user.name, role: user.role };
       next();
     } catch {

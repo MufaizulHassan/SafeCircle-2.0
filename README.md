@@ -174,6 +174,17 @@ node server/scripts/load-staging.js https://safecircle-staging-api-a.onrender.co
 
 This creates five temporary SOS/volunteer pairs, measures receipt, acceptance, and a 64 KiB evidence upload for each, then removes the fixtures. The script verifies staging readiness before creating data. Render runs are limited to ten pairs. Local two-node runs against a disposable replica set accept up to 100 pairs.
 
+### Staging registration and identity review
+
+The auth release requires verified email and mobile ownership for new accounts. Existing users keep their passwords, sessions, roles, and SOS access. Verified mobile numbers use a new partial unique index, so existing duplicate or differently formatted numbers remain intact. An existing user who cannot verify a shared legacy number needs an account review before it can be reassigned.
+
+1. Set up a Cloudflare Turnstile widget for the staging frontend hostname and API hostname if using legacy pages. Put `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, and the comma-separated hostnames in `TURNSTILE_HOSTNAMES` on both staging backends. Use a widget whose action is verified by the server as `safecircle_verify`.
+2. Configure a staging sender with `GMAIL_USER` and `GMAIL_APP_PASSWORD`. For SMS, a Twilio Verify staging trial can send only to recipients approved by the trial. Set `TWILIO_VERIFY_SERVICE_SID`, `TWILIO_VERIFY_API_KEY`, and `TWILIO_VERIFY_API_SECRET` on both staging APIs if a trial is available. Configure the Verify service to issue six-digit codes. Confirm delivery to a consenting Indian test number before approving a real rollout.
+3. Keep secrets in Render. The public verification config exposes the Turnstile site key only. New registrations fail closed when a delivery service is missing. Existing users can still sign in and use SOS.
+4. For volunteer review, arrange an in-person meeting. The reviewer compares the applicant's name and appearance with their original photo ID, then records the review in Manage Users with their administrator password. The app records who reviewed the application and when. Keep ID numbers, copies, and photos out of the app and application notes. Administrators can grant new volunteer access only after both verified contact channels and a recorded review.
+
+To test without sending messages, set the same private random `AUTH_STAGING_TEST_SECRET` on both staging backends. It enables signed synthetic fixtures only when the staging flag and isolated staging database are both active. Run `node server/scripts/verify-staging-auth.js` with the staging Mongo URI, JWT secret, and fixture secret privately supplied. The script targets only the existing staging services and cleans up its own fixture accounts. Production needs live provider keys and explicit approval before this release can be deployed.
+
 ## ✨ Author
 
 Built with ❤️ as a **real-world safety system** project.

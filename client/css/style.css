@@ -1616,3 +1616,37 @@ body :focus-visible {
     transition-duration: .01ms !important;
   }
 }
+.auth-verification {
+  display: grid;
+  gap: 12px;
+  border: 1px solid var(--border, #dfdeeb);
+  border-radius: 14px;
+  padding: 14px;
+  margin-block: 12px;
+}
+
+.auth-verification[hidden] {
+  display: none;
+}
+
+.auth-verification .auth-code-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block: 8px;
+}
+
+.auth-verification button {
+  min-height: 44px;
+}
+
+.auth-verification .auth-code-row input {
+  width: 8rem;
+  max-width: 100%;
+}
+
+.auth-field-error {
+  color: #a11a38;
+  line-height: 1.4;
+}

@@ -1,7 +1,7 @@
 // server/routes/system.js
 const express = require("express");
 const crypto = require("crypto");
-const bcrypt = require("bcryptjs");
+const { matchesPassword } = require("../services/passwords");
 const rateLimit = require("express-rate-limit");
 const mongoose = require("mongoose");
 const router = express.Router();
@@ -52,8 +52,8 @@ router.post("/emergency/:id/end", protect, stopLimiter, async (req, res) => {
   if (typeof password !== "string" || !password || password.length > 1024) {
     return res.status(400).json({ success: false, message: "Enter your account password." });
   }
-  const user = await User.findById(req.user.id).select("password");
-  if (!user || !await bcrypt.compare(password, user.password)) {
+  const user = await User.findById(req.user.id).select("+password");
+  if (!user || !await matchesPassword(password, user.password)) {
     return res.status(403).json({ success: false, message: "Incorrect password. The emergency stays active." });
   }
   return resolve(req, res, req.user.id);

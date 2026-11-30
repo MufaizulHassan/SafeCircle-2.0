@@ -238,3 +238,118 @@ code {
 .leaflet-popup-tip {
   background: var(--bg-glass-elevated) !important;
 }
+/* Registration and contact verification */
+.auth-registration-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.auth-field {
+  display: grid;
+  align-content: start;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.auth-field label, .auth-code-label {
+  font-weight: 650;
+}
+
+.auth-field-error {
+  color: #a11a38;
+  font-size: 0.875rem;
+  margin: 0;
+}
+
+.auth-field [aria-invalid="true"] {
+  border-color: #a11a38;
+}
+
+.auth-field small, .auth-verification p, .auth-terms p {
+  color: var(--text-muted);
+}
+
+.auth-field .auth-field-error, .auth-verification .auth-field-error {
+  color: #a11a38;
+}
+
+.auth-verification {
+  display: grid;
+  gap: 0.75rem;
+  padding: 1rem;
+  margin-block: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.875rem;
+  background: var(--bg-secondary, #f7f6fb);
+}
+
+.auth-verification p, .auth-verification h3 {
+  margin: 0;
+}
+
+.auth-captcha {
+  max-width: 100%;
+}
+
+.auth-code-row {
+  display: grid;
+  grid-template-columns: minmax(5.5rem, 1fr) repeat(3, auto);
+  gap: 0.65rem;
+  align-items: center;
+}
+
+.auth-code-row input {
+  width: 7rem;
+  max-width: 100%;
+}
+
+.auth-secondary-btn, .auth-link-btn {
+  justify-self: start;
+  min-height: 44px;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.auth-secondary-btn {
+  border: 1px solid var(--border-light);
+  border-radius: 0.625rem;
+  padding: 0.45rem 0.75rem;
+  color: var(--text-primary);
+  background: #fff;
+}
+
+.auth-secondary-btn:disabled, .auth-link-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.auth-link-btn {
+  color: var(--text-primary);
+  border: 0;
+  background: none;
+  text-decoration: underline;
+}
+
+.auth-terms-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  color: var(--text-primary);
+}
+
+.auth-terms summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.auth-check-status {
+  color: #176344;
+  font-weight: 700;
+}
+
+@media (max-width: 640px) {
+  .auth-registration-grid { grid-template-columns: 1fr; }
+  .auth-code-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

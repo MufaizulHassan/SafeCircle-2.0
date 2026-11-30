@@ -43,6 +43,8 @@
         <input
           id="loginEmail"
           type="email"
+          autocomplete="email"
+          maxlength="320"
           class="auth-input"
           placeholder="you@example.com"
           required
@@ -52,20 +54,15 @@
         <input
           id="loginPassword"
           type="password"
+          autocomplete="current-password"
+          maxlength="1024"
           class="auth-input"
           placeholder="Enter your password"
           required
         />
 
-        <div class="auth-extra-row">
-          <label class="remember-me">
-            <input type="checkbox" />
-            <span>Remember me</span>
-          </label>
-          <a href="#" class="auth-link small-link">Forgot password?</a>
-        </div>
-
         <button type="submit" class="auth-btn">Log in</button>
+        <p id="loginStatus" class="status-message" role="status"></p>
       </form>
 
       <p class="auth-footer-text">
@@ -75,8 +72,6 @@
     </div>
   </main>
   
-  <!-- <script src="js/auth-guard.js"></script>
-  <script>redirectIfLoggedIn();</script> -->
-  <script src="js/auth.js"></script>
+  <script type="module" src="js/auth.js"></script>
 </body>
 </html>

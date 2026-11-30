@@ -5,7 +5,9 @@ function loadNavbarUser() {
   const userRaw = localStorage.getItem("sc_user");
   if (!userRaw) return;
 
-  const user = JSON.parse(userRaw);
+  let user;
+  try { user = JSON.parse(userRaw); } catch { return; }
+  if (typeof user?.name !== "string") return;
 
   const navContainer = document.querySelector(".nav-container");
   if (!navContainer) return;
@@ -42,9 +44,7 @@ function loadNavbarUser() {
       color: white;
       cursor: pointer;
       border: 2px solid rgba(255,255,255,0.2);
-    " id="navAvatar" title="${user.name}">
-      ${initials}
-    </div>
+    " id="navAvatar"></div>
 
     <div style="
       position: fixed;
@@ -77,10 +77,10 @@ function loadNavbarUser() {
           font-weight: 700;
           color: white;
           flex-shrink: 0;
-        ">${initials}</div>
+        " id="navDropdownInitials"></div>
         <div>
-          <p style="font-weight:700; font-size:0.95rem; margin:0; color:#f9fafb;">${user.name}</p>
-          <p style="font-size:0.75rem; color:#9ca3af; margin:2px 0 0;">${user.email}</p>
+          <p id="navDropdownName" style="font-weight:700; font-size:0.95rem; margin:0; color:#f9fafb;"></p>
+          <p id="navDropdownEmail" style="font-size:0.75rem; color:#9ca3af; margin:2px 0 0;"></p>
         </div>
       </div>
 
@@ -152,6 +152,12 @@ function loadNavbarUser() {
   `;
 
   navContainer.appendChild(profile);
+  const avatar = document.getElementById("navAvatar");
+  avatar.title = user.name;
+  avatar.textContent = initials;
+  document.getElementById("navDropdownInitials").textContent = initials;
+  document.getElementById("navDropdownName").textContent = user.name;
+  document.getElementById("navDropdownEmail").textContent = user.email || "";
 
   // toggle dropdown
   document.getElementById("navAvatar").addEventListener("click", (e) => {

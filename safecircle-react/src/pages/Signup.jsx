@@ -3,283 +3,161 @@ import { useNavigate, Link } from "react-router-dom";
 import { useDispatch } from "react-redux";
 import api from "../api/axios";
 import { setAuth } from "../redux/slices/authSlice";
+import ContactVerification from "../components/ContactVerification";
+import { contactErrors, emailError, nameError, normalizeEmail, normalizeMobile, passwordError } from "../auth/rules.mjs";
+
+const accountFields = [
+  ["name", "Full name", "text", "name", 100],
+  ["email", "Email address", "email", "email", 254],
+  ["phone", "Indian mobile number", "tel", "tel", 30],
+  ["password", "Password", "password", "new-password", 256],
+  ["confirmPassword", "Confirm password", "password", "new-password", 256],
+];
 
 export default function Signup() {
-  const [form, setForm] = useState({
-    name: "",
-    email: "",
-    phone: "",
-    password: "",
-    confirmPassword: "",
-    contact1Name: "",
-    contact1Phone: "",
-    contact2Name: "",
-    contact2Phone: "",
-    agree: false,
-  });
+  const [form, setForm] = useState({ name: "", email: "", phone: "", password: "", confirmPassword: "", termsAccepted: false });
+  const [contacts, setContacts] = useState([{ name: "", phone: "" }, { name: "", phone: "" }]);
+  const [proof, setProof] = useState();
+  const [verificationTarget, setVerificationTarget] = useState("");
+  const [touched, setTouched] = useState({});
+  const [remoteErrors, setRemoteErrors] = useState({});
+  const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-
   const dispatch = useDispatch();
   const navigate = useNavigate();
 
-  const handleChange = (e) => {
-    const { name, value, type, checked } = e.target;
-    setForm({ ...form, [name]: type === "checkbox" ? checked : value });
+  const activeContacts = contacts.map((contact, index) => ({ ...contact, index }))
+    .filter((contact) => contact.name.trim() || contact.phone.trim());
+  const email = normalizeEmail(form.email);
+  const phone = normalizeMobile(form.phone);
+  const verificationKey = `${email}|${phone}`;
+  const errors = {
+    name: nameError(form.name),
+    email: emailError(form.email),
+    phone: phone ? "" : "Enter a valid Indian mobile number.",
+    password: passwordError(form.password, form),
+    confirmPassword: form.confirmPassword && form.confirmPassword === form.password ? "" : "Passwords must match.",
+    termsAccepted: form.termsAccepted ? "" : "Accept the terms to continue.",
   };
+  for (const [field, message] of Object.entries(contactErrors(activeContacts, form.phone))) {
+    const [, index, property] = field.split(".");
+    errors[`contact-${activeContacts[index].index}-${property}`] = message;
+  }
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setSubmitted(true);
     setError("");
-
-    if (form.password !== form.confirmPassword) {
-      setError("Passwords do not match");
+    setRemoteErrors({});
+    if (Object.values(errors).some(Boolean)) {
+      const first = Object.keys(errors).find((field) => errors[field]);
+      document.getElementById(`signup-${first}`)?.focus();
       return;
     }
-    if (!form.agree) {
-      setError("Please agree to the safety and privacy policy");
+    if (!proof?.challengeId || proof.key !== verificationKey) {
+      setError("Verify your email and mobile before creating your account.");
       return;
     }
-
     setLoading(true);
-
-    const trustedContacts = [];
-    if (form.contact1Name && form.contact1Phone) {
-      trustedContacts.push({ name: form.contact1Name, phone: form.contact1Phone });
-    }
-    if (form.contact2Name && form.contact2Phone) {
-      trustedContacts.push({ name: form.contact2Name, phone: form.contact2Phone });
-    }
-
     try {
-      const res = await api.post("/auth/signup", {
-        name: form.name,
-        email: form.email,
-        phone: form.phone,
-        password: form.password,
-        trustedContacts,
+      const { data } = await api.post("/auth/signup", {
+        ...form, trustedContacts: activeContacts.map(({ name, phone: number }) => ({ name, phone: number })),
+        challengeId: proof.challengeId,
       });
-      if (res.data.success) {
-        dispatch(setAuth({ user: res.data.user, token: res.data.token }));
-        navigate("/");
-      } else {
-        setError(res.data.message || "Signup failed");
+      dispatch(setAuth({ token: data.token, user: data.user }));
+      navigate("/");
+    } catch (failure) {
+      const response = failure.response?.data;
+      const fields = {};
+      for (const { field, message } of response?.errors || []) {
+        const [, index, property] = field.split(".");
+        const contact = index === undefined ? undefined : activeContacts[Number(index)];
+        fields[contact ? `contact-${contact.index}-${property}` : field] = message;
       }
-    } catch (err) {
-      setError(err.response?.data?.message || "Something went wrong");
+      setRemoteErrors(fields);
+      setError(response?.message || "Your account could not be created. Please try again.");
     } finally {
       setLoading(false);
     }
   };
 
+  const fieldError = (field) => remoteErrors[field] || ((submitted || touched[field]) ? errors[field] : "");
+  const input = (field, label, type, autoComplete, maxLength, value, update, required = true) => {
+    const id = `signup-${field}`;
+    const errorMessage = fieldError(field);
+    return (
+      <div className="auth-field" key={field}>
+        <label htmlFor={id}>{label}</label>
+        <input id={id} type={type} className="auth-input" autoComplete={autoComplete} maxLength={maxLength} value={value}
+          required={required} aria-invalid={Boolean(errorMessage)}
+          aria-describedby={errorMessage ? `${id}-error` : field === "password" ? "signup-password-hint" : undefined}
+          onBlur={() => setTouched({ ...touched, [field]: true })}
+          onChange={(event) => { update(event.target.value); setRemoteErrors({}); }}
+        />
+        {field === "password" && <small id="signup-password-hint">Use a unique passphrase of at least 15 characters.</small>}
+        {errorMessage && <small className="auth-field-error" id={`${id}-error`}>{errorMessage}</small>}
+      </div>
+    );
+  };
+
   return (
     <div className="auth-page auth-page--signup">
-      <form className="auth-card auth-card--wide" onSubmit={handleSubmit}>
+      <form className="auth-card auth-card--wide" onSubmit={handleSubmit} noValidate>
         <header className="auth-heading">
           <h1 className="auth-title">Create an account</h1>
-          <p className="auth-subtitle">Set up your profile and add optional emergency contacts.</p>
+          <p className="auth-subtitle">Set up your SafeCircle account and verify your contact details.</p>
         </header>
-
-        {error && (
-          <div className="auth-error-banner" role="alert">
-            <span className="auth-error-icon">⚠️</span>
-            <span>{error}</span>
+        {error && <div className="auth-error-banner" role="alert">{error}</div>}
+        <section className="auth-form-section">
+          <h2 className="auth-section-heading">Account details</h2>
+          <div className="auth-registration-grid">
+            {accountFields.map(([field, label, type, autocomplete, max]) =>
+              input(field, label, type, autocomplete, max, form[field], (value) => setForm({ ...form, [field]: value })))}
           </div>
+        </section>
+        {verificationTarget === verificationKey && email && phone ? (
+          <ContactVerification key={verificationKey} email={email} phone={phone}
+            onVerified={(challengeId) => setProof({ key: verificationKey, challengeId })} />
+        ) : (
+          <section className="auth-verification">
+            <h2 className="auth-section-heading">Contact verification</h2>
+            <p>Verify your email and mobile before creating your account.</p>
+            <button type="button" className="auth-secondary-btn" onClick={() => {
+              setTouched((current) => ({ ...current, email: true, phone: true }));
+              if (!errors.email && !errors.phone) {
+                setProof(undefined);
+                setVerificationTarget(verificationKey);
+              } else document.getElementById(errors.email ? "signup-email" : "signup-phone")?.focus();
+            }}>Verify email and mobile</button>
+          </section>
         )}
-
-        {/* Section 1: Personal Credentials */}
-        <div className="auth-form-section">
-          <h2 className="auth-section-heading">
-            Account details
-          </h2>
-
-          <div className="auth-grid-2">
-            <div className="form-group">
-              <label htmlFor="signup-name">Full Name *</label>
-              <div className="input-with-icon">
-                <input
-                  id="signup-name"
-                  name="name"
-                  placeholder="e.g. Maya Sharma"
-                  value={form.name}
-                  onChange={handleChange}
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="signup-email">Email Address *</label>
-              <div className="input-with-icon">
-                <input
-                  id="signup-email"
-                  name="email"
-                  type="email"
-                  placeholder="maya@example.com"
-                  value={form.email}
-                  onChange={handleChange}
-                  required
-                />
-              </div>
-            </div>
+        <section className="auth-form-section">
+          <h2 className="auth-section-heading">Emergency contacts <small>(optional)</small></h2>
+          <div className="auth-registration-grid">
+            {contacts.flatMap((contact, index) => ["name", "phone"].map((field) => input(
+              `contact-${index}-${field}`, `Contact ${index + 1} ${field === "name" ? "name" : "mobile number"}`,
+              field === "name" ? "text" : "tel", "off", field === "name" ? 100 : 30, contact[field],
+              (value) => setContacts((current) => current.map((item, position) => position === index ? { ...item, [field]: value } : item)),
+              false,
+            )))}
           </div>
-
-          <div className="form-group">
-            <label htmlFor="signup-phone">Phone Number *</label>
-            <div className="input-with-icon">
-              <input
-                id="signup-phone"
-                name="phone"
-                type="tel"
-                placeholder="10-digit mobile number"
-                value={form.phone}
-                onChange={handleChange}
-                required
-              />
-            </div>
-          </div>
-
-          <div className="auth-grid-2">
-            <div className="form-group">
-              <label htmlFor="signup-password">Password *</label>
-              <div className="input-with-icon">
-                <input
-                  id="signup-password"
-                  name="password"
-                  type="password"
-                  placeholder="At least 8 characters"
-                  value={form.password}
-                  onChange={handleChange}
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="form-group">
-              <label htmlFor="signup-confirm-password">Confirm Password *</label>
-              <div className="input-with-icon">
-                <input
-                  id="signup-confirm-password"
-                  name="confirmPassword"
-                  type="password"
-                  placeholder="Re-enter password"
-                  value={form.confirmPassword}
-                  onChange={handleChange}
-                  required
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Section 2: Trusted Emergency Contacts */}
-        <div className="auth-form-section">
-          <div className="auth-section-header-row">
-            <h2 className="auth-section-heading">
-              Trusted contacts
-            </h2>
-            <span className="auth-section-tip">Auto-notified during SOS triggers</span>
-          </div>
-
-          <div className="trusted-contacts-container">
-            {/* Contact 1 */}
-            <div className="trusted-contact-card">
-              <div className="contact-card-header">
-                <span className="contact-card-tag">Primary Emergency Contact</span>
-              </div>
-              <div className="auth-grid-2">
-                <div className="form-group">
-                  <label htmlFor="signup-contact1-name">Contact 1 Name</label>
-                  <input
-                    id="signup-contact1-name"
-                    name="contact1Name"
-                    placeholder="Mother / Partner / Friend"
-                    value={form.contact1Name}
-                    onChange={handleChange}
-                  />
-                </div>
-                <div className="form-group">
-                  <label htmlFor="signup-contact1-phone">Contact 1 Phone Number</label>
-                  <input
-                    id="signup-contact1-phone"
-                    name="contact1Phone"
-                    type="tel"
-                    placeholder="Emergency mobile number"
-                    value={form.contact1Phone}
-                    onChange={handleChange}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Contact 2 */}
-            <div className="trusted-contact-card">
-              <div className="contact-card-header">
-                <span className="contact-card-tag contact-card-tag--secondary">
-                  Secondary Contact (Optional)
-                </span>
-              </div>
-              <div className="auth-grid-2">
-                <div className="form-group">
-                  <label htmlFor="signup-contact2-name">Contact 2 Name</label>
-                  <input
-                    id="signup-contact2-name"
-                    name="contact2Name"
-                    placeholder="Father / Colleague / Neighbor"
-                    value={form.contact2Name}
-                    onChange={handleChange}
-                  />
-                </div>
-                <div className="form-group">
-                  <label htmlFor="signup-contact2-phone">Contact 2 Phone Number</label>
-                  <input
-                    id="signup-contact2-phone"
-                    name="contact2Phone"
-                    type="tel"
-                    placeholder="Emergency mobile number"
-                    value={form.contact2Phone}
-                    onChange={handleChange}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Section 3: Agreement */}
-        <div className="auth-policy-group">
-          <label className="auth-checkbox">
-            <input
-              type="checkbox"
-              name="agree"
-              checked={form.agree}
-              onChange={handleChange}
-              required
-            />
-            <span>
-              I agree to the SafeCircle community guidelines, emergency broadcast protocols, and privacy policy.
-            </span>
-          </label>
-        </div>
-
-        <button type="submit" className="auth-submit-btn" disabled={loading}>
-          {loading ? (
-            <span className="btn-loading-content">
-              <span className="spinner-dot"></span> Creating Account...
-            </span>
-          ) : (
-            "Create account"
-          )}
-        </button>
-
-        <div className="auth-card-footer">
-          <p>
-            Already have an account?{" "}
-            <Link to="/login" className="auth-accent-link">
-              Sign In
-            </Link>
-          </p>
-        </div>
+        </section>
+        <details className="auth-terms">
+          <summary>Read the SafeCircle terms and safety guidelines</summary>
+          <p>Use SafeCircle for genuine safety needs. Use your own email and mobile, and add only contacts who have agreed to be listed.
+            Starting an SOS can share your location with responders and request recording permissions.</p>
+        </details>
+        <label className="auth-terms-label" htmlFor="signup-termsAccepted">
+          <input id="signup-termsAccepted" type="checkbox" required checked={form.termsAccepted}
+            aria-invalid={Boolean(fieldError("termsAccepted"))} aria-describedby={fieldError("termsAccepted") ? "signup-terms-error" : undefined}
+            onChange={(event) => setForm({ ...form, termsAccepted: event.target.checked })} />
+          I accept the SafeCircle terms and safety guidelines.
+        </label>
+        {fieldError("termsAccepted") && <p id="signup-terms-error" className="auth-field-error">{fieldError("termsAccepted")}</p>}
+        <button className="auth-submit-btn" type="submit" disabled={loading}>{loading ? "Creating account…" : "Create account"}</button>
+        <p className="auth-footer-text">Already have an account? <Link to="/login" className="auth-accent-link">Sign in</Link></p>
+        <p className="auth-footer-text">Need immediate emergency help in India? <a href="tel:112" className="auth-accent-link">Call 112</a>.</p>
       </form>
     </div>
   );

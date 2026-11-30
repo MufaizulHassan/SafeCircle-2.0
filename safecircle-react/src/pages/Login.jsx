@@ -60,18 +60,14 @@ export default function Login() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               autoComplete="email"
+              maxLength={320}
               required
             />
           </div>
         </div>
 
         <div className="form-group">
-          <div className="label-row">
-            <label htmlFor="login-password">Password</label>
-            <a href="#" className="auth-link-small" onClick={(e) => e.preventDefault()}>
-              Forgot password?
-            </a>
-          </div>
+          <label htmlFor="login-password">Password</label>
           <div className="input-with-icon">
             <input
               id="login-password"
@@ -80,16 +76,10 @@ export default function Login() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               autoComplete="current-password"
+              maxLength={1024}
               required
             />
           </div>
-        </div>
-
-        <div className="auth-row">
-          <label className="auth-checkbox">
-            <input type="checkbox" />
-            <span>Remember this device</span>
-          </label>
         </div>
 
         <button type="submit" className="auth-submit-btn" disabled={loading}>
