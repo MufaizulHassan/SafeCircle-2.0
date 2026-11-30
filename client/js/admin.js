@@ -237,7 +237,8 @@ function showAlert(data) {
   if (data.responders) showResponder(data.emergencyId, data.responders[0]?.volunteerName);
 }
 
-socket.on("connect", async () => {
+async function syncAdminDashboard() {
+  if (pendingAdminEvents) return;
   const pending = [];
   pendingAdminEvents = pending;
   try {
@@ -262,6 +263,12 @@ socket.on("connect", async () => {
       pending.forEach((apply) => apply());
     }
   }
+}
+socket.on("connect", syncAdminDashboard);
+document.addEventListener("DOMContentLoaded", () => {
+  setInterval(() => {
+    if (socket.connected) syncAdminDashboard();
+  }, 30_000);
 });
 
 socket.on("disconnect", () => { pendingAdminEvents = null; });

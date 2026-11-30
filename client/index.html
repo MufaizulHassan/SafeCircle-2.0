@@ -21,6 +21,7 @@
 </head>
 
 <body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
   <div class="app">
 
     <!-- NAVBAR -->
@@ -28,10 +29,10 @@
       <div class="nav-container">
         <div class="brand">
           <span class="brand-dot"></span>
-          <span class="brand-name">SAFECIRCLE</span>
+          <span class="brand-name">SafeCircle</span>
         </div>
 
-        <nav class="nav-links">
+        <nav class="nav-links" aria-label="Primary">
           <a href="index.html" class="nav-link active-link">Home</a>
           <a href="signup.html" class="nav-link">Sign Up</a>
           <a href="login.html" class="nav-link">Log In</a>
@@ -43,18 +44,19 @@
       </div>
     </header>
 
-    <main class="content">
+    <main id="main-content" tabindex="-1" class="content content--safety">
 
       <!-- MAIN EMERGENCY CARD -->
       <section class="card main-card">
         <div class="card-header">
-          <h1>Emergency Safety Button</h1>
+          <h1>Safety center</h1>
           <p>Send an SOS to share your location with nearby volunteers.</p>
         </div>
 
         <div class="button-wrapper">
-          <button id="alertButton" class="alert-button">
-            <span class="alert-text">TAP TO ALERT</span>
+          <button id="alertButton" class="alert-button" type="button" aria-describedby="statusText">
+            <span class="alert-text">SOS</span>
+            <span class="alert-button-caption">Send alert</span>
           </button>
         </div>
 
@@ -74,15 +76,15 @@
 
         <p class="helper-text">Single tap only. Your location and recording will start automatically.</p>
 
-        <div class="status-box" id="statusBox">
+        <div class="status-box" id="statusBox" role="status">
           <p id="statusText">No active emergency.</p>
         </div>
       </section>
 
       <!-- LIVE MAP SECTION -->
       <section class="map-section">
-        <h2>Volunteer Live Location Map</h2>
-        <div id="liveMap"></div>
+        <h2>Live location</h2>
+        <div id="liveMap" role="region" aria-label="Live location map"></div>
       </section>
 
 

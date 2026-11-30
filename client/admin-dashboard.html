@@ -16,10 +16,10 @@
     }
 
     .stat-card {
-      background: rgba(12, 18, 40, 0.9);
+      background: var(--sc-raised);
       border-radius: 14px;
       padding: 18px 20px;
-      border: 1px solid rgba(255,255,255,0.07);
+      border: 1px solid rgba(56, 42, 96, 0.07);
       box-shadow: 0 8px 24px rgba(0,0,0,0.4);
     }
 
@@ -31,13 +31,13 @@
 
     .stat-card p {
       font-size: 0.8rem;
-      color: #9ca3af;
+      color: var(--sc-muted);
     }
 
     .stat-red h3   { color: #ff4b5c; }
     .stat-green h3 { color: #22c55e; }
     .stat-blue h3  { color: #38bdf8; }
-    .stat-yellow h3{ color: #facc15; }
+    .stat-yellow h3{ color: var(--sc-warning); }
 
     .two-col {
       display: grid;
@@ -55,7 +55,7 @@
       height: 360px;
       border-radius: 12px;
       margin-top: 10px;
-      border: 1px solid rgba(255,255,255,0.1);
+      border: 1px solid rgba(56, 42, 96, 0.1);
     }
 
     .alert-row {
@@ -82,11 +82,11 @@
 
     .alert-row-time {
       font-size: 0.75rem;
-      color: #9ca3af;
+      color: var(--sc-muted);
     }
 
     .alert-row p {
-      color: #d1d5db;
+      color: var(--sc-text);
       margin: 2px 0;
     }
 
@@ -126,7 +126,7 @@
 
     .volunteer-row-info {
       font-size: 0.78rem;
-      color: #9ca3af;
+      color: var(--sc-muted);
       margin-top: 3px;
     }
 
@@ -149,7 +149,7 @@
 
     .empty-msg {
       text-align: center;
-      color: #6b7280;
+      color: var(--sc-muted);
       font-size: 0.85rem;
       padding: 20px 0;
     }
@@ -162,7 +162,7 @@
       font-weight: 600;
       background: rgba(250, 204, 21, 0.15);
       border: 1px solid rgba(250, 204, 21, 0.4);
-      color: #facc15;
+      color: var(--sc-warning);
       margin-left: 8px;
     }
 
@@ -182,6 +182,7 @@
 </head>
 
 <body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
   <div class="app">
 
     <!-- NAVBAR -->
@@ -189,9 +190,9 @@
       <div class="nav-container">
         <div class="brand">
           <span class="brand-dot"></span>
-          <span class="brand-name">SAFECIRCLE</span>
+          <span class="brand-name">SafeCircle</span>
         </div>
-        <nav class="nav-links">
+        <nav class="nav-links" aria-label="Primary">
           <a href="index.html" class="nav-link">Home</a>
           <a href="signup.html" class="nav-link">Sign Up</a>
           <a href="login.html" class="nav-link">Log In</a>
@@ -203,7 +204,7 @@
       </div>
     </header>
 
-    <main class="content">
+    <main id="main-content" tabindex="-1" class="content">
 
       <!-- PAGE TITLE -->
       <section class="card" style="margin-bottom:16px;">
@@ -211,7 +212,7 @@
           Admin Dashboard
           <span class="admin-badge">⚡ LIVE</span>
         </h1>
-        <p style="font-size:0.9rem; color:#9ca3af; margin-top:4px;">
+        <p style="font-size:0.9rem; color:var(--sc-muted); margin-top:4px;">
           Real-time overview of all alerts and volunteers.
         </p>
       </section>

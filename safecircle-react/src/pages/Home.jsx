@@ -31,6 +31,9 @@ const volunteerIcon = L.icon({
 
 import { socket, connectSocket, requestSocket } from "../socket";
 import { apiFetch } from "../api/fetch";
+import { refreshRoute } from "../api/route";
+import { prepareCapture, syncDeviceRecordings } from "../evidence/recovery";
+import { accountId, evidenceRequest } from "../evidence/request";
 
 function haversineKm(lat1, lon1, lat2, lon2) {
   const toRad = (d) => (d * Math.PI) / 180;
@@ -43,6 +46,7 @@ function haversineKm(lat1, lon1, lat2, lon2) {
 
 export default function Home() {
   const token = useSelector((state) => state.auth.token);
+  const ownerId = useSelector((state) => accountId(state.auth.user));
 
   const [statusMessage, setStatusMessage] = useState("No active emergency.");
   const [alertActive, setAlertActive] = useState(false);
@@ -64,7 +68,9 @@ export default function Home() {
   const emergencyIdRef = useRef(null);
   const trackedResponder = useRef(null);
   const notifiedCount = useRef(0);
-  const routeRequest = useRef(0);
+  const dispatchAttempts = useRef(0);
+  const acceptedCount = useRef(0);
+  const routeRequest = useRef(null);
   const closedIncidents = useRef(new Set());
   const screenGeneration = useRef(0);
 
@@ -73,98 +79,57 @@ export default function Home() {
     setSystemEvents((prev) => [{ message, time }, ...prev]);
   };
 
-  // Phase 2: Upload via FormData (multipart) — replaces Base64 JSON.
-  // This avoids ~33% size overhead and works with the new GridFS endpoint.
-  const saveAndUploadRecording = async (blob, location) => {
-    if (!blob.size) return;
-
-    const localCopy = new Promise((resolve) => {
-      const request = indexedDB.open("SafeCircleEvidenceDB", 2);
-      request.onupgradeneeded = (e) => {
-        const db = e.target.result;
-        if (!db.objectStoreNames.contains("recordings")) {
-          db.createObjectStore("recordings", { keyPath: "id", autoIncrement: true });
-        }
-        if (!db.objectStoreNames.contains("videos")) {
-          db.createObjectStore("videos", { autoIncrement: true });
-        }
-      };
-      request.onsuccess = (e) => {
-        const db = e.target.result;
-        const tx = db.transaction("recordings", "readwrite");
-        tx.objectStore("recordings").add({
-          blob,
-          date: new Date().toISOString(),
-          ...location,
-        });
-        tx.oncomplete = () => { db.close(); resolve(true); };
-        tx.onabort = () => { db.close(); resolve(false); };
-      };
-      request.onerror = () => resolve(false);
-      request.onblocked = () => resolve(false);
-    }).catch(() => false);
-
-    // Upload to server via multipart FormData
-    try {
-      const formData = new FormData();
-      const extension = blob.type.startsWith("video/mp4") ? "mp4" : "webm";
-      formData.append("video", blob, `evidence_${Date.now()}.${extension}`);
-      if (Number.isFinite(location.lat)) formData.append("lat", location.lat);
-      if (Number.isFinite(location.lon)) formData.append("lon", location.lon);
-
-      const response = await apiFetch("/api/evidence", {
-        method: "POST",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        // No Content-Type header — browser sets multipart/form-data boundary automatically
-        body: formData,
-      });
-      if (!response.ok) throw new Error(`Upload failed (${response.status})`);
-      addSystemEvent("☁️ Evidence synced to server");
-    } catch (err) {
-      console.warn("Evidence sync failed:", err);
-      addSystemEvent(await localCopy ? "⚠️ Evidence saved on this device only" : "⚠️ Evidence could not be saved");
-    }
-  };
+  useEffect(() => {
+    if (!ownerId || !token) return;
+    const sync = () => syncDeviceRecordings(ownerId, evidenceRequest(ownerId)).catch(() => {});
+    const timer = setInterval(sync, 30_000);
+    window.addEventListener("online", sync);
+    sync();
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("online", sync);
+    };
+  }, [ownerId, token]);
 
   const startRecording = async () => {
-    if (captureRef.current) return;
+    const incidentId = emergencyIdRef.current;
+    if (captureRef.current || !incidentId || !ownerId) return;
     const capture = { recorder: null };
     captureRef.current = capture;
     setCaptureState("requesting");
     let stream;
+    let discard;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-      if (captureRef.current !== capture) {
-        stream.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      const chunks = [];
+      if (captureRef.current !== capture) return;
       const recorder = MediaRecorder.isTypeSupported("video/webm")
         ? new MediaRecorder(stream, { mimeType: "video/webm" })
         : new MediaRecorder(stream);
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunks.push(e.data);
-      };
-      recorder.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
-        if (captureRef.current === capture) {
+      discard = await prepareCapture(recorder, {
+        ownerId, incidentId, location: userLocation.current, request: evidenceRequest(ownerId),
+        onStatus: addSystemEvent,
+        onStop: () => {
+          stream.getTracks().forEach((track) => track.stop());
+          if (captureRef.current !== capture) return;
           captureRef.current = null;
           setCaptureState("idle");
-        }
-        saveAndUploadRecording(new Blob(chunks, { type: recorder.mimeType || "video/webm" }), userLocation.current);
-      };
-
+        },
+      });
+      if (captureRef.current !== capture) return;
+      recorder.start(2000);
       capture.recorder = recorder;
-      recorder.start();
       setCaptureState("recording");
-      addSystemEvent("🎥 Recording started");
-    } catch (err) {
-      stream?.getTracks().forEach((track) => track.stop());
+      addSystemEvent("Recording started.");
+    } catch {
       if (captureRef.current !== capture) return;
       captureRef.current = null;
       setCaptureState("idle");
-      console.warn("Could not start recording:", err);
-      addSystemEvent("⚠️ Camera/mic permission denied — recording skipped");
+      addSystemEvent("Recording could not start. Check your camera and microphone permissions.");
+    } finally {
+      if (!capture.recorder) {
+        stream?.getTracks().forEach((track) => track.stop());
+        await discard?.().catch(() => {});
+      }
     }
   };
 
@@ -238,18 +203,11 @@ export default function Home() {
     const currentMap = mapInstance.current;
     const incidentId = emergencyIdRef.current;
     if (!currentMap || !incidentId || !Number.isFinite(userLocation.current.lat)) return;
-    const version = ++routeRequest.current;
     try {
-      const res = await apiFetch("/api/route", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lat1: vLat, lon1: vLon, lat2: userLocation.current.lat, lon2: userLocation.current.lon }),
-      });
-      const routeData = await res.json();
-      if (routeData.route && version === routeRequest.current
-        && currentMap === mapInstance.current && incidentId === emergencyIdRef.current) {
+      const route = await refreshRoute(routeRequest, incidentId, [vLat, vLon, userLocation.current.lat, userLocation.current.lon]);
+      if (route && currentMap === mapInstance.current && incidentId === emergencyIdRef.current) {
         routeLine.current?.remove();
-        routeLine.current = L.polyline(routeData.route, { color: "#ef4444", weight: 4 }).addTo(currentMap);
+        routeLine.current = L.polyline(route, { color: "#ef4444", weight: 4 }).addTo(currentMap);
         currentMap.fitBounds(routeLine.current.getBounds());
       }
     } catch (err) {
@@ -319,14 +277,22 @@ export default function Home() {
       setStatusMessage(`${responder.volunteerName} is on the way!`);
     } else {
       trackedResponder.current = null;
-      routeRequest.current += 1;
+      routeRequest.current = null;
       volunteerMarker.current?.remove();
       routeLine.current?.remove();
       volunteerMarker.current = null;
       routeLine.current = null;
       setRespondingVolunteer(null);
       setDistanceRemaining(null);
-      setStatusMessage(`Emergency alert sent. ${notifiedCount.current} volunteer(s) notified.`);
+      if (acceptedCount.current) {
+        setStatusMessage("A volunteer accepted your SOS. Waiting for their location.");
+      } else if (notifiedCount.current) {
+        setStatusMessage(`SOS saved. ${notifiedCount.current} volunteer device(s) confirmed receipt. Waiting for someone to accept.`);
+      } else if (dispatchAttempts.current) {
+        setStatusMessage("SOS saved. Waiting for nearby volunteers to receive the alert.");
+      } else {
+        setStatusMessage("SOS saved. Searching for nearby volunteers.");
+      }
     }
   };
 
@@ -334,10 +300,14 @@ export default function Home() {
     if (closedIncidents.current.has(incident.emergencyId)) return false;
     if (emergencyIdRef.current !== incident.emergencyId) {
       notifiedCount.current = 0;
+      dispatchAttempts.current = 0;
+      acceptedCount.current = 0;
       trackedResponder.current = null;
     }
     emergencyIdRef.current = incident.emergencyId;
-    notifiedCount.current = Math.max(notifiedCount.current, incident.notified);
+    notifiedCount.current = Math.max(notifiedCount.current, incident.notified || 0);
+    dispatchAttempts.current = Math.max(dispatchAttempts.current, incident.attempted || 0);
+    acceptedCount.current = incident.accepted || 0;
     setAlertActive(true);
     showResponders(incident.responders || []);
     return true;
@@ -379,7 +349,9 @@ export default function Home() {
     };
     const confirmAlert = (data) => {
       if (emergencyIdRef.current === data.emergencyId) {
-        notifiedCount.current = Math.max(notifiedCount.current, data.notified);
+        notifiedCount.current = Math.max(notifiedCount.current, data.notified || 0);
+        dispatchAttempts.current = Math.max(dispatchAttempts.current, data.attempted || 0);
+        acceptedCount.current = data.accepted || 0;
         if (!trackedResponder.current) showResponders([]);
       }
     };
@@ -509,8 +481,11 @@ export default function Home() {
       <div className="safety-console">
         <section className={`card safety-alert-panel${alertActive ? " safety-alert-panel--active" : ""}`} aria-labelledby="sos-title">
           <div className="safety-panel-heading">
-            <h2 id="sos-title">Emergency alert</h2>
-            <p>Share your location with nearby volunteers.</p>
+            <span className="safety-panel-mark safety-panel-mark--emergency" aria-hidden="true">!</span>
+            <div>
+              <h2 id="sos-title">Emergency alert</h2>
+              <p>Share your location with nearby volunteers.</p>
+            </div>
           </div>
 
           <div className={`safety-action${alertActive ? " safety-action--active" : ""}`}>
@@ -518,6 +493,7 @@ export default function Home() {
               id="alertButton"
               className="safety-sos-button"
               type="button"
+              aria-describedby="safety-alert-status"
               onClick={handleAlert}
               disabled={alertActive || alertPending}
             >
@@ -528,6 +504,7 @@ export default function Home() {
 
           <div
             className={`safety-message${alertActive ? " safety-message--active" : ""}`}
+            id="safety-alert-status"
             role="status"
           >
             <span className="safety-message-dot" aria-hidden="true" />
@@ -567,8 +544,11 @@ export default function Home() {
 
         <section className="card safety-location-panel" aria-labelledby="location-title">
           <div className="safety-panel-heading">
-            <h2 id="location-title">Live location</h2>
-            <p>Your position and the responding volunteer’s route.</p>
+            <span className="safety-panel-mark safety-panel-mark--location" aria-hidden="true" />
+            <div>
+              <h2 id="location-title">Live location</h2>
+              <p>Your position and the responding volunteer’s route.</p>
+            </div>
           </div>
           <div className="safety-map-frame">
             <div id="liveMap" className="safety-map" ref={mapRef} role="region" aria-label="Live location map" />

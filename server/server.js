@@ -10,9 +10,17 @@ const mongoose = require("mongoose");
 const Emergency = require("./models/Emergency");
 const User = require("./models/User");
 const Otp = require("./models/Otp");
+const Evidence = require("./models/Evidence");
+const { initEvidenceUploads } = require("./routes/evidence-uploads");
+const { initPresence } = require("./services/presence");
+const configureSocketAdapter = require("./services/socket-adapter");
+const { startEvidenceCleanup } = require("./services/evidence-storage");
 
 const app = express();
 const http = require("http").createServer(app);
+let ready = false;
+let stopEvidenceCleanup;
+const staging = process.env.SAFECIRCLE_STAGING === "true";
 const io = require("socket.io")(http, {
   cors: { origin: "*" },
 });
@@ -20,6 +28,21 @@ app.set("io", io);
 
 app.use(helmet());
 app.use(cors({ origin: process.env.CLIENT_URL || "*" }));
+app.get("/healthz", (_req, res) => res.sendStatus(200));
+app.get("/readyz", async (_req, res) => {
+  if (!ready || mongoose.connection.readyState !== 1) return res.sendStatus(503);
+  try {
+    await mongoose.connection.db.command({ ping: 1 }, { timeoutMS: 1500 });
+    if (staging) res.set({
+      "X-SafeCircle-Environment": "staging",
+      "X-SafeCircle-Socket-Adapter": process.env.SOCKET_ADAPTER,
+      "X-SafeCircle-Revision": process.env.RENDER_GIT_COMMIT || "local",
+    });
+    return res.sendStatus(200);
+  } catch {
+    return res.sendStatus(503);
+  }
+});
 
 // ===== DB CONNECTION =====
 const connectDB = require("./db");
@@ -58,6 +81,9 @@ const evidenceRoutes = require("./routes/evidence");
 app.use("/api/route", routeRoutes);
 app.use("/api/system", systemRoutes);
 app.use("/api/evidence", evidenceRoutes);
+app.get("/shared/evidence-recovery.js", (_req, res) => {
+  res.sendFile(path.join(__dirname, "../safecircle-react/src/evidence/recovery.js"));
+});
 
 // ===== STATIC FILES =====
 app.use(express.static(path.join(__dirname, "../client")));
@@ -72,9 +98,15 @@ app.set("resolveEmergency", realtime.resolveEmergency);
 // Accept traffic only after MongoDB and the incident uniqueness index are ready.
 const PORT = process.env.PORT || 3000;
 async function start() {
+  if (staging && (process.env.SOCKET_ADAPTER !== "mongo" || !process.env.JWT_SECRET)) {
+    throw new Error("Staging requires SOCKET_ADAPTER=mongo and a staging JWT_SECRET.");
+  }
   await connectDB();
-  await Promise.all([Emergency.init(), User.init(), Otp.init()]);
+  await Promise.all([Emergency.init(), User.init(), Otp.init(), Evidence.init(), initEvidenceUploads(), initPresence()]);
+  await configureSocketAdapter(io, mongoose.connection.db, process.env.SOCKET_ADAPTER);
   await realtime.restoreSearches();
+  stopEvidenceCleanup = startEvidenceCleanup(process.env.EVIDENCE_RETENTION_DAYS);
+  ready = true;
   http.listen(PORT, () => console.log(`Server running at http://localhost:${PORT}`));
 }
 
@@ -86,6 +118,8 @@ start().catch(async (error) => {
 });
 
 function shutdown() {
+  ready = false;
+  stopEvidenceCleanup?.();
   realtime.stop();
   io.close(async () => {
     try {

@@ -16,17 +16,13 @@ let victimMapMarker = null;
 
 // ===== LIVE LOCATION UPDATES =====
 function startVolunteerLocationUpdates(emergencyId) {
-  if (locationInterval) clearInterval(locationInterval);
   activeEmergencyId = emergencyId;
+  if (locationInterval) return;
   locationInterval = setInterval(() => {
-    if (!activeEmergencyId) {
-      clearInterval(locationInterval);
-      locationInterval = null;
-      return;
-    }
-    if (!socket.connected) return;
+    if (!isOnline || !socket.connected) return;
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        if (!isOnline || !socket.connected) return;
         volLat = pos.coords.latitude;
         volLon = pos.coords.longitude;
         if (volunteerMarker) volunteerMarker.setLatLng([volLat, volLon]);
@@ -43,7 +39,7 @@ function startVolunteerLocationUpdates(emergencyId) {
 }
 
 function stopVolunteerLocationUpdates() {
-  if (locationInterval) {
+  if (!isOnline && locationInterval) {
     clearInterval(locationInterval);
     locationInterval = null;
   }
@@ -93,6 +89,11 @@ function setbadge(online) {
 
 // ===== INIT MAP =====
 function initDashMap(lat, lon) {
+  if (dashMap) {
+    dashMap.setView([lat, lon], 14);
+    volunteerMarker.setLatLng([lat, lon]);
+    return;
+  }
   dashMap = L.map("dashMap").setView([lat, lon], 14);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19
@@ -212,11 +213,12 @@ async function registerVolunteer() {
   for (const alert of result.alerts) {
     if (!alertMarkers.some((item) => item.emergencyId === alert.emergencyId)) {
       showAlertOnMap(alert.lat, alert.lon, alert.distance, alert.emergencyId);
+      sendBrowserNotification(alert.distance);
     }
     showAlertCard(alert);
+    socket.emit("volunteer-alert-received", { emergencyId: alert.emergencyId });
   }
-  if (result.mission) startVolunteerLocationUpdates(result.mission.emergencyId);
-  else stopVolunteerLocationUpdates();
+  startVolunteerLocationUpdates(result.mission?.emergencyId || null);
 }
 
 socket.on("connect", () => {
@@ -228,22 +230,27 @@ socket.on("connect", () => {
 socket.on("connect_error", () => {
   addLog("⚠️ Server offline — running in demo mode", "warning");
 });
+socket.on("volunteer-presence-expired", () => {
+  if (isOnline) registerVolunteer().catch(() => addLog("Could not refresh volunteer status.", "warning"));
+});
 
 // INCOMING ALERT FROM SERVER
 socket.on("incoming-alert", (data) => {
-  console.log("🚨 Incoming alert:", data);
-  addLog(`🚨 Alert received — ${data.distance} km away`, "warning");
+  if (!isOnline && !locationInterval) return;
+  const known = alertMarkers.some((item) => item.emergencyId === data.emergencyId);
+  if (!known) addLog(`🚨 Alert received — ${data.distance} km away`, "warning");
 
   // show on map
-  if (!alertMarkers.some((item) => item.emergencyId === data.emergencyId)) {
+  if (!known) {
     showAlertOnMap(data.lat, data.lon, data.distance, data.emergencyId);
   }
 
   // show alert card
   showAlertCard(data);
+  socket.emit("volunteer-alert-received", { emergencyId: data.emergencyId });
 
   // browser notification
-  sendBrowserNotification(data.distance);
+  if (!known) sendBrowserNotification(data.distance);
 });
 
 
@@ -354,8 +361,8 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   goOfflineBtn.addEventListener("click", () => {
-    stopVolunteerLocationUpdates();
     isOnline = false;
+    stopVolunteerLocationUpdates();
     socket.emit("volunteer-offline");
     setbadge(false);
     goOnlineBtn.style.display = "block";

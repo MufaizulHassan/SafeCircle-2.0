@@ -11,32 +11,35 @@
   <style>
     /* --- OTP UI Style */
     .otp-box {
-      margin-top: -10px;
-      margin-bottom: 15px;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 10px;
+      grid-column: 1 / -1;
     }
 
     .otp-box input {
-      flex: 1;
+      flex: 1 1 145px;
+      min-width: 0;
       padding: 8px;
-      font-size: 14px;
+      font-size: 1rem;
     }
 
     #sendVolOtp {
-      background: #4ade80;
+      min-height: 44px;
+      background: var(--sc-primary);
+      color: var(--sc-action-text);
       padding: 8px 14px;
       border: none;
-      border-radius: 6px;
+      border-radius: 9px;
       cursor: pointer;
-      font-weight: bold;
+      font: 700 .875rem var(--sc-font);
     }
 
     #otpStatus {
-      font-size: 14px;
-      margin-top: 6px;
-      color: #9fffba;
+      grid-column: 1 / -1;
+      font-size: .875rem;
+      color: var(--sc-positive);
     }
   </style>
   <script>
@@ -49,6 +52,7 @@
 </head>
 
 <body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
   <div class="app">
 
     <!-- NAVBAR -->
@@ -56,10 +60,10 @@
       <div class="nav-container">
         <div class="brand">
           <span class="brand-dot"></span>
-          <span class="brand-name">SAFECIRCLE</span>
+          <span class="brand-name">SafeCircle</span>
         </div>
 
-        <nav class="nav-links">
+        <nav class="nav-links" aria-label="Primary">
           <a href="index.html" class="nav-link">Home</a>
           <a href="signup.html" class="nav-link">Sign Up</a>
           <a href="login.html" class="nav-link">Log In</a>
@@ -71,7 +75,7 @@
       </div>
     </header>
 
-    <main class="content page-wrapper">
+    <main id="main-content" tabindex="-1" class="content page-wrapper">
 
       <section class="card volunteer-card">
         <div class="card-header">
@@ -94,10 +98,10 @@
 
             <!-- ⭐ OTP BOX -->
             <div class="otp-box">
-              <input type="text" id="vOtp" placeholder="6-digit OTP" />
+              <input type="text" id="vOtp" aria-label="Email verification code" placeholder="6-digit OTP" />
               <button type="button" id="sendVolOtp">Send OTP</button>
             </div>
-            <p id="otpStatus"></p>
+            <p id="otpStatus" role="status"></p>
             <!-- ⭐ END OTP BOX -->
 
             <div class="form-row">

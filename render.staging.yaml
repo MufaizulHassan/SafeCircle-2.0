@@ -1,0 +1,62 @@
+envVarGroups:
+  - name: safecircle-staging-shared
+    envVars:
+      - key: SAFECIRCLE_STAGING
+        value: "true"
+      - key: SOCKET_ADAPTER
+        value: mongo
+      - key: EVIDENCE_RETENTION_DAYS
+        value: "0"
+      - key: CLIENT_URL
+        value: https://safecircle-staging-web.onrender.com
+      - key: JWT_SECRET
+        generateValue: true
+
+services:
+  - name: safecircle-staging-api-a
+    type: web
+    runtime: node
+    branch: staging
+    plan: free
+    region: singapore
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --prefix server --omit=dev
+    startCommand: npm start --prefix server
+    healthCheckPath: /readyz
+    envVars:
+      - fromGroup: safecircle-staging-shared
+      - key: STAGING_MONGO_URI
+        sync: false
+
+  - name: safecircle-staging-api-b
+    type: web
+    runtime: node
+    branch: staging
+    plan: free
+    region: singapore
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --prefix server --omit=dev
+    startCommand: npm start --prefix server
+    healthCheckPath: /readyz
+    envVars:
+      - fromGroup: safecircle-staging-shared
+      - key: STAGING_MONGO_URI
+        fromService:
+          name: safecircle-staging-api-a
+          type: web
+          envVarKey: STAGING_MONGO_URI
+
+  - name: safecircle-staging-web
+    type: web
+    runtime: static
+    branch: staging
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --prefix safecircle-react --include=dev && npm run build --prefix safecircle-react
+    staticPublishPath: ./safecircle-react/dist
+    envVars:
+      - key: VITE_API_URL
+        value: https://safecircle-staging-api-a.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

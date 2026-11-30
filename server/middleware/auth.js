@@ -3,15 +3,16 @@ const User = require("../models/User");
 
 async function protect(req, res, next) {
   try {
-    const token = req.headers.authorization?.split(" ")[1] || req.query.token;
+    const token = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization || "")?.[1];
     if (!token) {
-
-    return res.status(401).json({ success: false, message: "No token provided" });
-    
+      return res.status(401).json({ success: false, message: "No token provided" });
     }
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
+    if (decoded.aud || typeof decoded.id !== "string") {
+      return res.status(401).json({ success: false, message: "Invalid session token" });
+    }
     const user = await User.findById(decoded.id).select("-password");
 
     if (!user) {

@@ -153,7 +153,7 @@ function stopVictimLocationUpdates() {
 
 // ===== RECORDING GLOBALS =====
 let mediaRecorder;
-let recordedChunks = [];
+let requestingCapture = false;
 let emergencyRecording = false;
 
 // ===== CONSTANTS =====
@@ -196,14 +196,21 @@ socket.on("connect_error", (err) => {
   console.warn("⚠️ Socket connection error:", err.message);
 });
 
+let lastDispatchMessage;
 socket.on("alert-confirmed", (data) => {
-  setActiveEmergency(data);
-  addSystemEvent(`✅ Alert sent to ${data.notified} volunteer(s) nearby`);
+  if (currentEmergencyId !== data.emergencyId) return;
+  const message = data.accepted ? `${data.accepted} volunteer(s) accepted your SOS.`
+    : data.notified ? `SOS saved. ${data.notified} volunteer device(s) confirmed receipt.`
+      : data.attempted ? "SOS saved. Waiting for nearby volunteers to receive the alert."
+        : "SOS saved. Searching for nearby volunteers.";
+  if (message !== lastDispatchMessage) addSystemEvent(message);
+  lastDispatchMessage = message;
 });
 
 function setActiveEmergency(data) {
   if (currentEmergencyId === data.emergencyId) return;
   currentEmergencyId = data.emergencyId;
+  lastDispatchMessage = null;
   emergencyActive = true;
   const alertButton = document.getElementById("alertButton");
   if (alertButton) alertButton.disabled = true;
@@ -327,7 +334,7 @@ socket.on("volunteer-accepted", (data) => {
 
 // // ===== EMERGENCY RECORDING GLOBALS =====
 // let mediaRecorder;
-// let recordedChunks = [];
+// let requestingCapture = false;
 // let emergencyRecording = false;
 
 // // USER SECRET STOP PASSWORD (demo)
@@ -508,188 +515,79 @@ function animateVolunteer(vol, marker, route, distEl) {
 // /* -----------------------------------------------------
 //    EMERGENCY RECORDING (UNCHANGED)
 // ----------------------------------------------------- */
-// async function startEmergencyRecording() {
-//   try {
-//     const stream = await navigator.mediaDevices.getUserMedia({
-//       video: true,
-//       audio: true,
-//     });
+function evidenceOwner() {
+  const user = JSON.parse(localStorage.getItem("sc_user") || "null");
+  return user?._id || user?.id;
+}
 
-//     mediaRecorder = new MediaRecorder(stream);
-//     recordedChunks = [];
+function evidenceRequest(ownerId) {
+  return async (path, options = {}) => {
+    const token = localStorage.getItem("sc_token");
+    if (!token || evidenceOwner() !== ownerId) throw new Error("Sign in to the recording account.");
+    const response = await fetch(path, {
+      ...options,
+      signal: options.signal || AbortSignal.timeout(120_000),
+      headers: { ...options.headers, Authorization: `Bearer ${token}` },
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(body.message || `Evidence request failed (${response.status}).`);
+      error.status = response.status;
+      throw error;
+    }
+    return body;
+  };
+}
 
-//     mediaRecorder.ondataavailable = (e) => {
-//       if (e.data.size > 0) recordedChunks.push(e.data);
-//     };
-
-//     mediaRecorder.onstop = saveRecordingToIndexedDB;
-//     mediaRecorder.start(1000);
-//     emergencyRecording = true;
-
-//     addSystemEvent("📹 Emergency recording started");
-//   } catch {
-//     addSystemEvent("❌ Camera/Mic permission denied");
-//   }
-// }
-
-// /* -----------------------------------------------------
-//    INDEXED DB STORAGE
-// ----------------------------------------------------- */
-// function saveRecordingToIndexedDB() {
-
-//   console.log("Chunks length:", recordedChunks.length);
-
-//   if (recordedChunks.length === 0) {
-//   console.warn("❌ No video data captured");
-//   addSystemEvent("❌ Recording failed (no data)");
-//   return;
-// }
-
-
-
-//   console.log("🔥 saveRecordingToIndexedDB CALLED");
-
-
-//   const blob = new Blob(recordedChunks, { type: "video/webm" });
-//   const request = indexedDB.open("SafeCircleEvidenceDB", 1);
-
-//   request.onupgradeneeded = (e) => {
-//     e.target.result.createObjectStore("videos", { autoIncrement: true });
-//   };
-
-//   request.onsuccess = (e) => {
-//     const db = e.target.result;
-//     const tx = db.transaction("videos", "readwrite");
-//     tx.objectStore("videos").add({
-//       time: new Date().toISOString(),
-//       video: blob,
-//     });
-//     addSystemEvent("🔒 Evidence saved securely");
-//   };
-// }
-
-
-// updated version
-
-/* -----------------------------------------------------
-   EMERGENCY RECORDING (FIXED)
------------------------------------------------------ */
 async function startEmergencyRecording() {
-  const emergencyId = currentEmergencyId;
+  const incidentId = currentEmergencyId;
+  const ownerId = evidenceOwner();
+  if (!incidentId || !ownerId || requestingCapture || mediaRecorder?.state === "recording") return;
+  requestingCapture = true;
   let stream;
+  let discard;
+  let started = false;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: true,
-      audio: true,
+    const { prepareCapture } = await import("/shared/evidence-recovery.js");
+    stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    if (incidentId !== currentEmergencyId) return;
+    const recorder = new MediaRecorder(stream);
+    discard = await prepareCapture(recorder, {
+      ownerId, incidentId, location: { lat: userLat, lon: userLon }, request: evidenceRequest(ownerId),
+      onStatus: addSystemEvent,
+      onStop: () => {
+        stream.getTracks().forEach((track) => track.stop());
+        if (mediaRecorder === recorder) {
+          mediaRecorder = null;
+          emergencyRecording = false;
+        }
+      },
     });
-
-    if (!emergencyId || emergencyId !== currentEmergencyId) {
-      stream.getTracks().forEach((track) => track.stop());
-      return;
-    }
-    mediaRecorder = new MediaRecorder(stream);
-    recordedChunks = [];
-    saveRecordingToIndexedDB._called = false; // reset guard for new recording
-
-    mediaRecorder.ondataavailable = (e) => {
-      if (e.data.size > 0) {
-        recordedChunks.push(e.data);
-      }
-    };
-
-    mediaRecorder.onstop = () => {
-      stream.getTracks().forEach((track) => track.stop());
-      saveRecordingToIndexedDB();
-    };
-
-    mediaRecorder.start(1000);
+    if (incidentId !== currentEmergencyId) return;
+    recorder.start(2000);
+    mediaRecorder = recorder;
+    started = true;
     emergencyRecording = true;
-
-    addSystemEvent("📹 Emergency recording started");
+    addSystemEvent("Emergency recording started.");
   } catch {
-    stream?.getTracks().forEach((track) => track.stop());
-    addSystemEvent("❌ Camera/Mic permission denied");
-  }
-}
-
-/* -----------------------------------------------------
-   INDEXED DB STORAGE (FIXED)
------------------------------------------------------ */
-
-async function uploadEvidenceToServer(blob, lat, lon) {
-  try {
-    const body = new FormData();
-    const extension = blob.type.startsWith("video/mp4") ? "mp4" : "webm";
-    body.append("video", blob, `evidence_${Date.now()}.${extension}`);
-    if (Number.isFinite(lat)) body.append("lat", lat);
-    if (Number.isFinite(lon)) body.append("lon", lon);
-    const scToken = localStorage.getItem("sc_token");
-    const response = await fetch("/api/evidence", {
-      method: "POST",
-      headers: scToken ? { Authorization: `Bearer ${scToken}` } : {},
-      body,
-    });
-    if (!response.ok) throw new Error(`Upload failed (${response.status})`);
-    addSystemEvent("☁️ Evidence synced to server");
-  } catch (err) {
-    console.warn("Evidence sync failed:", err);
-    addSystemEvent("⚠️ Server upload failed. Check the local evidence viewer.");
-  }
-}
-
-
-function saveRecordingToIndexedDB() {
-
-  // prevent double-save
-  if (saveRecordingToIndexedDB._called) return;
-  saveRecordingToIndexedDB._called = true;
-
-  if (recordedChunks.length === 0) {
-    console.warn("No video data captured");
-    addSystemEvent("❌ Recording failed (no data)");
-    return;
-  }
-
-  console.log("Chunks:", recordedChunks.length);
-  console.log("saveRecordingToIndexedDB CALLED");
-
-  const blob = new Blob(recordedChunks, { type: recordedChunks[0].type || "video/webm" });
-  uploadEvidenceToServer(blob, userLat, userLon);
-  const request = indexedDB.open("SafeCircleEvidenceDB", 2);
-
-  request.onupgradeneeded = (e) => {
-    if (!e.target.result.objectStoreNames.contains("videos")) {
-      e.target.result.createObjectStore("videos", { autoIncrement: true });
+    addSystemEvent("Recording could not start. Check your camera and microphone permissions.");
+  } finally {
+    requestingCapture = false;
+    if (!started) {
+      stream?.getTracks().forEach((track) => track.stop());
+      await discard?.().catch(() => {});
     }
-    if (!e.target.result.objectStoreNames.contains("recordings")) {
-      e.target.result.createObjectStore("recordings", { keyPath: "id", autoIncrement: true });
-    }
-  };
-
-  request.onsuccess = (e) => {
-    const db = e.target.result;
-    const tx = db.transaction("videos", "readwrite");
-    tx.objectStore("videos").add({
-      time: new Date().toISOString(),
-      video: blob,
-    });
-    tx.oncomplete = () => {
-      db.close();
-      addSystemEvent("Evidence saved on this device");
-      console.log("Video saved to IndexedDB ✔");
-    };
-    tx.onerror = (err) => {
-      db.close();
-      addSystemEvent("❌ Failed to save evidence");
-      console.error("IndexedDB transaction error:", err);
-    };
-  };
-
-  request.onerror = (err) => {
-    addSystemEvent("❌ IndexedDB failed to open");
-    console.error("IndexedDB open error:", err);
-  };
+  }
 }
+
+async function retryEvidence() {
+  const ownerId = evidenceOwner();
+  if (!ownerId) return;
+  const { syncDeviceRecordings } = await import("/shared/evidence-recovery.js");
+  await syncDeviceRecordings(ownerId, evidenceRequest(ownerId));
+}
+window.addEventListener("online", () => retryEvidence().catch(() => {}));
+setInterval(() => retryEvidence().catch(() => {}), 30_000);
 
 /* -----------------------------------------------------
    MAIN ALERT PROCESS

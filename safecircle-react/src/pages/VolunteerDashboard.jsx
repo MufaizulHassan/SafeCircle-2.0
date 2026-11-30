@@ -31,7 +31,7 @@ const volunteerIcon = L.icon({
 
 import { socket, connectSocket, requestSocket } from "../socket";
 import { store } from "../redux/store";
-import { apiFetch } from "../api/fetch";
+import { refreshRoute } from "../api/route";
 import {
   setOnline,
   setOnlinePreference,
@@ -77,7 +77,7 @@ export default function VolunteerDashboard() {
   const accepting = useRef(false);
   const presenceGeneration = useRef(0);
   const closedIncidents = useRef(new Set());
-  const routeRequest = useRef(0);
+  const routeRequest = useRef(null);
 
   const mapRef = useRef(null);
   const mapInstance = useRef(null);
@@ -94,23 +94,12 @@ export default function VolunteerDashboard() {
     const currentMap = mapInstance.current;
     const incidentId = store.getState().volunteerLive.activeMission?.emergencyId;
     if (!currentMap || !incidentId || !Number.isFinite(userLocation.current.lat)) return;
-    const version = ++routeRequest.current;
     try {
-      const res = await apiFetch("/api/route", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          lat1: userLocation.current.lat,
-          lon1: userLocation.current.lon,
-          lat2: victimLat,
-          lon2: victimLon,
-        }),
-      });
-      const routeData = await res.json();
-      if (routeData.route && version === routeRequest.current && mapInstance.current === currentMap
+      const route = await refreshRoute(routeRequest, incidentId, [userLocation.current.lat, userLocation.current.lon, victimLat, victimLon]);
+      if (route && mapInstance.current === currentMap
         && store.getState().volunteerLive.activeMission?.emergencyId === incidentId) {
         routeLine.current?.remove();
-        routeLine.current = L.polyline(routeData.route, { color: "#ef4444", weight: 4 }).addTo(
+        routeLine.current = L.polyline(route, { color: "#ef4444", weight: 4 }).addTo(
           currentMap
         );
         currentMap.fitBounds(routeLine.current.getBounds());
@@ -127,7 +116,7 @@ export default function VolunteerDashboard() {
       attribution: "&copy; OpenStreetMap contributors",
     }).addTo(mapInstance.current);
 
-    if (activeMission?.lat && activeMission?.lon) {
+    if (Number.isFinite(activeMission?.lat) && Number.isFinite(activeMission?.lon)) {
       victimMarker.current = L.marker([activeMission.lat, activeMission.lon], { icon: victimIcon })
         .addTo(mapInstance.current)
         .bindPopup("🚨 Victim location");
@@ -179,6 +168,7 @@ export default function VolunteerDashboard() {
     routeLine.current?.remove();
     victimMarker.current = null;
     routeLine.current = null;
+    routeRequest.current = null;
     addLog(message);
   };
 
@@ -210,6 +200,7 @@ export default function VolunteerDashboard() {
       if (result.mission) showMission(result.mission);
       else if (activeMission) finishMission(activeMission.emergencyId, "Mission is no longer assigned.");
       dispatch(replaceLiveAlerts(result.alerts.map((item) => ({ ...item, id: item.emergencyId }))));
+      for (const alert of result.alerts) socket.emit("volunteer-alert-received", { emergencyId: alert.emergencyId });
       if (!isOnline) addLog("✅ You are now online");
     } catch {
       if (generation === presenceGeneration.current) {
@@ -241,7 +232,7 @@ export default function VolunteerDashboard() {
             userMarker.current.setLatLng([latitude, longitude]);
           }
         }
-        if (activeMission?.lat && activeMission?.lon && !routeLine.current) {
+        if (Number.isFinite(activeMission?.lat) && Number.isFinite(activeMission?.lon) && !routeLine.current) {
           drawRoute(activeMission.lat, activeMission.lon);
         }
       },
@@ -266,6 +257,7 @@ export default function VolunteerDashboard() {
       if (state.onlinePreference === false || state.activeMission?.emergencyId === data.emergencyId) return;
       const known = state.liveAlerts.some((item) => item.emergencyId === data.emergencyId);
       dispatch(addLiveAlert({ ...data, id: data.emergencyId }));
+      socket.emit("volunteer-alert-received", { emergencyId: data.emergencyId });
       if (!known) addLog(`🚨 New alert received — ${data.distance} km away`);
     };
     const onSeverity = ({ emergencyId, ...data }) => {
@@ -280,6 +272,7 @@ export default function VolunteerDashboard() {
       addLog("📍 Victim location updated");
     };
     const subscriptions = {
+      "volunteer-presence-expired": syncPresence,
       "incoming-alert": duringSync(onAlert),
       "alert-unavailable": duringSync(({ emergencyId }) => dispatch(removeLiveAlert(emergencyId))),
       "sos-severity-update": duringSync(onSeverity),
@@ -390,10 +383,10 @@ export default function VolunteerDashboard() {
   };
 
   const SEVERITY_COLORS = {
-    low: { bg: "rgba(34,197,94,0.12)", color: "#4ade80", border: "#22c55e" },
-    medium: { bg: "rgba(234,179,8,0.12)", color: "#facc15", border: "#eab308" },
-    high: { bg: "rgba(249,115,22,0.12)", color: "#fb923c", border: "#f97316" },
-    critical: { bg: "rgba(239,68,68,0.18)", color: "#f87171", border: "#ef4444" },
+    low: { bg: "var(--green-subtle)", color: "var(--green)", border: "var(--green-border)" },
+    medium: { bg: "var(--yellow-subtle)", color: "var(--yellow)", border: "var(--yellow-border)" },
+    high: { bg: "var(--orange-subtle)", color: "var(--orange)", border: "var(--orange-border)" },
+    critical: { bg: "var(--red-subtle)", color: "var(--red)", border: "var(--red-border)" },
   };
 
   const getEmotionIcon = (emotion) => {
