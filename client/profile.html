@@ -29,14 +29,14 @@
       font-weight: 700;
       color: white;
       margin: 0 auto 16px;
-      border: 3px solid rgba(255,255,255,0.2);
+      border: 3px solid rgba(56, 42, 96, 0.2);
       box-shadow: 0 0 20px rgba(255,75,92,0.4);
     }
 
     .profile-input {
       width: 100%;
       padding: 10px 12px;
-      background: rgba(2, 6, 23, 0.8);
+      background: var(--sc-raised);
       border: 1px solid rgba(148, 163, 184, 0.45);
       border-radius: 10px;
       color: #f1f5f9;
@@ -46,7 +46,7 @@
     }
 
     .profile-input:focus {
-      border-color: #f87171;
+      border-color: var(--sc-danger);
       box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.4);
     }
 
@@ -57,7 +57,7 @@
 
     .profile-label {
       font-size: 0.85rem;
-      color: #d1d5db;
+      color: var(--sc-text);
       display: block;
       margin-bottom: 4px;
     }
@@ -101,7 +101,7 @@
 
     .section-divider {
       border: none;
-      border-top: 1px solid rgba(255,255,255,0.07);
+      border-top: 1px solid rgba(56, 42, 96, 0.07);
       margin: 20px 0;
     }
 
@@ -127,6 +127,7 @@
 </head>
 
 <body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
   <div class="app">
 
     <!-- NAVBAR -->
@@ -134,9 +135,9 @@
       <div class="nav-container">
         <div class="brand">
           <span class="brand-dot"></span>
-          <span class="brand-name">SAFECIRCLE</span>
+          <span class="brand-name">SafeCircle</span>
         </div>
-        <nav class="nav-links">
+        <nav class="nav-links" aria-label="Primary">
           <a href="index.html" class="nav-link">Home</a>
           <a href="signup.html" class="nav-link">Sign Up</a>
           <a href="login.html" class="nav-link">Log In</a>
@@ -148,15 +149,15 @@
       </div>
     </header>
 
-    <main class="content">
+    <main id="main-content" tabindex="-1" class="content">
 
       <!-- PROFILE HEADER -->
       <section class="card" style="text-align:center; padding: 28px;">
         <div class="avatar-circle" id="avatarCircle">MH</div>
         <h1 id="profileName" style="font-size:1.4rem; margin-bottom:4px;">Loading...</h1>
-        <p id="profileEmail" style="font-size:0.9rem; color:#9ca3af;">...</p>
+        <p id="profileEmail" style="font-size:0.9rem; color:var(--sc-muted);">...</p>
         <span class="role-badge" id="profileRole">user</span>
-        <p id="profileJoined" style="font-size:0.8rem; color:#6b7280; margin-top:8px;"></p>
+        <p id="profileJoined" style="font-size:0.8rem; color:var(--sc-muted); margin-top:8px;"></p>
       </section>
 
       <div class="profile-grid">
@@ -166,17 +167,17 @@
           <h2 style="font-size:1.1rem; margin-bottom:16px;">✏️ Edit Profile</h2>
 
           <div class="profile-field">
-            <label class="profile-label">Full Name</label>
+            <label class="profile-label" for="editName">Full Name</label>
             <input type="text" id="editName" class="profile-input" placeholder="Your name" />
           </div>
 
           <div class="profile-field">
-            <label class="profile-label">Email (cannot change)</label>
+            <label class="profile-label" for="editEmail">Email (cannot change)</label>
             <input type="email" id="editEmail" class="profile-input" disabled />
           </div>
 
           <div class="profile-field">
-            <label class="profile-label">Phone Number</label>
+            <label class="profile-label" for="editPhone">Phone Number</label>
             <input type="tel" id="editPhone" class="profile-input" placeholder="Your phone" />
           </div>
 
@@ -186,22 +187,22 @@
 
           <div class="contact-row">
             <div>
-              <label class="profile-label">Contact 1 Name</label>
+              <label class="profile-label" for="c1Name">Contact 1 Name</label>
               <input type="text" id="c1Name" class="profile-input" placeholder="Name" />
             </div>
             <div>
-              <label class="profile-label">Contact 1 Phone</label>
+              <label class="profile-label" for="c1Phone">Contact 1 Phone</label>
               <input type="tel" id="c1Phone" class="profile-input" placeholder="Phone" />
             </div>
           </div>
 
           <div class="contact-row">
             <div>
-              <label class="profile-label">Contact 2 Name</label>
+              <label class="profile-label" for="c2Name">Contact 2 Name</label>
               <input type="text" id="c2Name" class="profile-input" placeholder="Name" />
             </div>
             <div>
-              <label class="profile-label">Contact 2 Phone</label>
+              <label class="profile-label" for="c2Phone">Contact 2 Phone</label>
               <input type="tel" id="c2Phone" class="profile-input" placeholder="Phone" />
             </div>
           </div>
@@ -215,17 +216,17 @@
           <h2 style="font-size:1.1rem; margin-bottom:16px;">🔑 Change Password</h2>
 
           <div class="profile-field">
-            <label class="profile-label">Current Password</label>
+            <label class="profile-label" for="currentPass">Current Password</label>
             <input type="password" id="currentPass" class="profile-input" placeholder="Enter current password" />
           </div>
 
           <div class="profile-field">
-            <label class="profile-label">New Password</label>
+            <label class="profile-label" for="newPass">New Password</label>
             <input type="password" id="newPass" class="profile-input" placeholder="Enter new password" />
           </div>
 
           <div class="profile-field">
-            <label class="profile-label">Confirm New Password</label>
+            <label class="profile-label" for="confirmPass">Confirm New Password</label>
             <input type="password" id="confirmPass" class="profile-input" placeholder="Confirm new password" />
           </div>
 

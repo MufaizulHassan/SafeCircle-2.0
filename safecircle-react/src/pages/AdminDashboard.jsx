@@ -218,10 +218,10 @@ export default function AdminDashboard() {
   };
 
   const SEVERITY_COLORS = {
-    low: { bg: "rgba(16, 185, 129, 0.15)", color: "#10b981", border: "rgba(16, 185, 129, 0.35)" },
-    medium: { bg: "rgba(245, 158, 11, 0.15)", color: "#f59e0b", border: "rgba(245, 158, 11, 0.35)" },
-    high: { bg: "rgba(249, 115, 22, 0.15)", color: "#f97316", border: "rgba(249, 115, 22, 0.35)" },
-    critical: { bg: "rgba(239, 68, 68, 0.2)", color: "#ef4444", border: "rgba(239, 68, 68, 0.45)" },
+    low: { bg: "var(--green-subtle)", color: "var(--green)", border: "var(--green-border)" },
+    medium: { bg: "var(--yellow-subtle)", color: "var(--yellow)", border: "var(--yellow-border)" },
+    high: { bg: "var(--orange-subtle)", color: "var(--orange)", border: "var(--orange-border)" },
+    critical: { bg: "var(--red-subtle)", color: "var(--red)", border: "var(--red-border)" },
   };
 
   const getEmotionIcon = (emotion) => {

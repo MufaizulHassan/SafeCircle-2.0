@@ -46,7 +46,7 @@
       height: 340px;
       border-radius: 12px;
       margin-top: 10px;
-      border: 1px solid rgba(255,255,255,0.1);
+      border: 1px solid rgba(56, 42, 96, 0.1);
     }
 
     .alert-card {
@@ -96,8 +96,8 @@
       margin-top: 8px;
       margin-left: 8px;
       padding: 10px 20px;
-      background: rgba(255,255,255,0.07);
-      border: 1px solid rgba(255,255,255,0.15);
+      background: rgba(56, 42, 96, 0.07);
+      border: 1px solid rgba(56, 42, 96, 0.15);
       border-radius: 999px;
       color: #ccc;
       font-size: 0.9rem;
@@ -111,7 +111,7 @@
 
     .no-alerts {
       font-size: 0.9rem;
-      color: #6b7280;
+      color: var(--sc-muted);
       text-align: center;
       padding: 20px 0;
     }
@@ -122,7 +122,7 @@
 
     .vol-setup-card input {
       padding: 9px 12px;
-      background: rgba(2, 6, 23, 0.8);
+      background: var(--sc-raised);
       border: 1px solid rgba(148, 163, 184, 0.45);
       border-radius: 10px;
       color: #f1f5f9;
@@ -175,6 +175,7 @@
 </head>
 
 <body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
   <div class="app">
 
     <!-- NAVBAR -->
@@ -182,9 +183,9 @@
       <div class="nav-container">
         <div class="brand">
           <span class="brand-dot"></span>
-          <span class="brand-name">SAFECIRCLE</span>
+          <span class="brand-name">SafeCircle</span>
         </div>
-        <nav class="nav-links">
+        <nav class="nav-links" aria-label="Primary">
           <a href="index.html" class="nav-link">Home</a>
           <a href="signup.html" class="nav-link">Sign Up</a>
           <a href="login.html" class="nav-link">Log In</a>
@@ -196,7 +197,7 @@
       </div>
     </header>
 
-    <main class="content">
+    <main id="main-content" tabindex="-1" class="content">
 
       <!-- VOLUNTEER SETUP -->
       <section class="card vol-setup-card">
@@ -208,7 +209,7 @@
         </div>
 
         <div class="form-row" style="margin-top:12px;">
-          <label style="font-size:0.85rem; color:#d1d5db;">Your Name</label>
+          <label style="font-size:0.85rem; color:var(--sc-muted);" for="volName">Your Name</label>
           <input type="text" id="volName" placeholder="Enter your name" />
         </div>
 

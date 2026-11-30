@@ -184,7 +184,7 @@ function EvidenceVault({ token, user }) {
           {/* ===== MAIN PLAYER ===== */}
           <div className="ev-player-col">
             <div className="ev-player-wrapper">
-              <div className="ev-player-container">
+              <div className="ev-player-container" id="evidence-player">
                 {videoLoading ? (
                   <div className="ev-player-overlay">
                     <div className="ev-loading-spinner"></div>
@@ -270,39 +270,42 @@ function EvidenceVault({ token, user }) {
           {/* ===== SIDEBAR PLAYLIST ===== */}
           <div className="ev-sidebar">
             <div className="ev-sidebar-header">
-              <h3>📋 All Recordings</h3>
+              <h2>All recordings</h2>
               <span className="ev-sidebar-count">{evidence.length}</span>
             </div>
             <div className="ev-sidebar-list">
               {evidence.map((item, index) => {
                 const isActive = selected?._id === item._id;
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={item._id}
                     className={`ev-sidebar-item ${isActive ? "ev-sidebar-item--active" : ""}`}
+                    aria-current={isActive || undefined}
+                    aria-controls="evidence-player"
                     onClick={() => handleSelect(item)}
                   >
-                    <div className="ev-sidebar-index">
+                    <span className="ev-sidebar-index" aria-hidden="true">
                       {isActive ? (
                         <span className="ev-playing-icon">▶</span>
                       ) : (
                         <span>{index + 1}</span>
                       )}
-                    </div>
-                    <div className="ev-sidebar-thumb">
+                    </span>
+                    <span className="ev-sidebar-thumb" aria-hidden="true">
                       <span className="ev-thumb-play">▶</span>
-                    </div>
-                    <div className="ev-sidebar-info">
-                      <div className="ev-sidebar-name">
+                    </span>
+                    <span className="ev-sidebar-info">
+                      <span className="ev-sidebar-name">
                         Recording #{item._id?.slice(-6).toUpperCase()}
-                      </div>
-                      <div className="ev-sidebar-detail">
+                      </span>
+                      <span className="ev-sidebar-detail">
                         <span>{item.user ? item.user.name : "Anonymous"}</span>
                         <span className="ev-sidebar-dot">·</span>
                         <span>{getRelativeTime(item.recordedAt)}</span>
-                      </div>
-                    </div>
-                  </div>
+                      </span>
+                    </span>
+                  </button>
                 );
               })}
             </div>

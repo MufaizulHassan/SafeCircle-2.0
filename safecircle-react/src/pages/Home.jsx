@@ -481,8 +481,11 @@ export default function Home() {
       <div className="safety-console">
         <section className={`card safety-alert-panel${alertActive ? " safety-alert-panel--active" : ""}`} aria-labelledby="sos-title">
           <div className="safety-panel-heading">
-            <h2 id="sos-title">Emergency alert</h2>
-            <p>Share your location with nearby volunteers.</p>
+            <span className="safety-panel-mark safety-panel-mark--emergency" aria-hidden="true">!</span>
+            <div>
+              <h2 id="sos-title">Emergency alert</h2>
+              <p>Share your location with nearby volunteers.</p>
+            </div>
           </div>
 
           <div className={`safety-action${alertActive ? " safety-action--active" : ""}`}>
@@ -490,6 +493,7 @@ export default function Home() {
               id="alertButton"
               className="safety-sos-button"
               type="button"
+              aria-describedby="safety-alert-status"
               onClick={handleAlert}
               disabled={alertActive || alertPending}
             >
@@ -500,6 +504,7 @@ export default function Home() {
 
           <div
             className={`safety-message${alertActive ? " safety-message--active" : ""}`}
+            id="safety-alert-status"
             role="status"
           >
             <span className="safety-message-dot" aria-hidden="true" />
@@ -539,8 +544,11 @@ export default function Home() {
 
         <section className="card safety-location-panel" aria-labelledby="location-title">
           <div className="safety-panel-heading">
-            <h2 id="location-title">Live location</h2>
-            <p>Your position and the responding volunteer’s route.</p>
+            <span className="safety-panel-mark safety-panel-mark--location" aria-hidden="true" />
+            <div>
+              <h2 id="location-title">Live location</h2>
+              <p>Your position and the responding volunteer’s route.</p>
+            </div>
           </div>
           <div className="safety-map-frame">
             <div id="liveMap" className="safety-map" ref={mapRef} role="region" aria-label="Live location map" />

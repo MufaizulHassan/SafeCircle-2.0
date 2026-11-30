@@ -383,10 +383,10 @@ export default function VolunteerDashboard() {
   };
 
   const SEVERITY_COLORS = {
-    low: { bg: "rgba(34,197,94,0.12)", color: "#4ade80", border: "#22c55e" },
-    medium: { bg: "rgba(234,179,8,0.12)", color: "#facc15", border: "#eab308" },
-    high: { bg: "rgba(249,115,22,0.12)", color: "#fb923c", border: "#f97316" },
-    critical: { bg: "rgba(239,68,68,0.18)", color: "#f87171", border: "#ef4444" },
+    low: { bg: "var(--green-subtle)", color: "var(--green)", border: "var(--green-border)" },
+    medium: { bg: "var(--yellow-subtle)", color: "var(--yellow)", border: "var(--yellow-border)" },
+    high: { bg: "var(--orange-subtle)", color: "var(--orange)", border: "var(--orange-border)" },
+    critical: { bg: "var(--red-subtle)", color: "var(--red)", border: "var(--red-border)" },
   };
 
   const getEmotionIcon = (emotion) => {

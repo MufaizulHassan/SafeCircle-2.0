@@ -182,12 +182,9 @@ export default function VolunteerRegister() {
 
           {/* Section 1: Basic Identity & Contact */}
           <div className="vr-section">
-            <div className="vr-section-title-row">
-              <span className="vr-section-num">01</span>
-              <div>
-                <h3>Personal Identity & Verification</h3>
-                <p>Ensure your contact details are accurate for secure dispatch coordination.</p>
-              </div>
+            <div>
+              <h2>Contact details</h2>
+              <p>Verify your account email before submitting.</p>
             </div>
 
             <div className="vr-grid-2">
@@ -258,13 +255,7 @@ export default function VolunteerRegister() {
 
           {/* Section 2: Deployment & Logistics */}
           <div className="vr-section">
-            <div className="vr-section-title-row">
-              <span className="vr-section-num">02</span>
-              <div>
-                <h3>Location & Availability</h3>
-                <p>Helps the dispatch engine route nearby alerts based on your real capability.</p>
-              </div>
-            </div>
+            <h2>Location and availability</h2>
 
             <div className="vr-grid-3">
               <div className="form-group">
@@ -354,13 +345,7 @@ export default function VolunteerRegister() {
 
           {/* Section 3: Emergency Contacts & ID */}
           <div className="vr-section">
-            <div className="vr-section-title-row">
-              <span className="vr-section-num">03</span>
-              <div>
-                <h3>Emergency Contact & ID Reference</h3>
-                <p>Add an emergency contact and optional ID reference.</p>
-              </div>
-            </div>
+            <h2>Emergency contact and ID</h2>
 
             <div className="vr-grid-2">
               <div className="form-group">

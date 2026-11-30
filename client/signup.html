@@ -16,6 +16,7 @@
   
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
   <div class="app">
 
     <!-- Top Bar -->
@@ -23,9 +24,9 @@
       <div class="nav-container">
         <div class="brand">
           <span class="brand-dot"></span>
-          <span class="brand-name">SAFECIRCLE</span>
+          <span class="brand-name">SafeCircle</span>
         </div>
-        <nav class="nav-links">
+        <nav class="nav-links" aria-label="Primary">
           <a href="index.html" class="nav-link">Home</a>
           <a href="signup.html" class="nav-link active-link">Sign Up</a>
           <a href="login.html" class="nav-link">Log In</a>
@@ -38,7 +39,7 @@
     </header>
 
     <!-- Sign Up Form -->
-    <main class="content auth-container">
+    <main id="main-content" tabindex="-1" class="content auth-container">
 
       <section class="card auth-card">
         <h1 class="auth-title">Create Your Account</h1>
@@ -50,27 +51,27 @@
 
           <!-- BASIC USER INFO -->
           <div class="input-group">
-            <label>Full Name</label>
+            <label for="fullName">Full Name</label>
             <input type="text" id="fullName" placeholder="Enter your full name" required />
           </div>
 
           <div class="input-group">
-            <label>Email Address</label>
+            <label for="email">Email Address</label>
             <input type="email" id="email" placeholder="example@gmail.com" required />
           </div>
 
           <div class="input-group">
-            <label>Phone Number</label>
+            <label for="phone">Phone Number</label>
             <input type="tel" id="phone" placeholder="9876543210" required />
           </div>
 
           <div class="input-group">
-            <label>Password</label>
+            <label for="password">Password</label>
             <input type="password" id="password" placeholder="Choose a strong password" required />
           </div>
 
           <div class="input-group">
-            <label>Confirm Password</label>
+            <label for="confirmPassword">Confirm Password</label>
             <input type="password" id="confirmPassword" placeholder="Re-enter password" required />
           </div>
 
@@ -86,23 +87,23 @@
 
           <!-- Contact 1 -->
           <div class="input-group">
-            <label>Contact 1 – Name</label>
+            <label for="contactName1">Contact 1 – Name</label>
             <input type="text" id="contactName1" placeholder="Mother / Father / Friend" />
           </div>
 
           <div class="input-group">
-            <label>Contact 1 – Phone Number</label>
+            <label for="contactPhone1">Contact 1 – Phone Number</label>
             <input type="tel" id="contactPhone1" placeholder="9998887777" />
           </div>
 
           <!-- Contact 2 -->
           <div class="input-group">
-            <label>Contact 2 – Name</label>
+            <label for="contactName2">Contact 2 – Name</label>
             <input type="text" id="contactName2" placeholder="Optional" />
           </div>
 
           <div class="input-group">
-            <label>Contact 2 – Phone Number</label>
+            <label for="contactPhone2">Contact 2 – Phone Number</label>
             <input type="tel" id="contactPhone2" placeholder="Optional" />
           </div>
 

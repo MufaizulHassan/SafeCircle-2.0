@@ -62,14 +62,14 @@ export default function DeviceEvidence({ ownerId, onSynced }) {
 
   if (!records.length && !feedback) return null;
   return (
-    <section className="card" aria-label="Evidence on this device">
+    <section className="card device-evidence" aria-label="Evidence on this device">
       <h2>On this device</h2>
       <p role="status">{feedback}</p>
       {records.some(({ state }) => state === "failed" || state === "pending") && (
         <button className="ev-retry-btn" disabled={busy} onClick={() => run(retry)}>Retry uploads</button>
       )}
       {records.map((record) => (
-        <div className="ev-player-info" key={record.id}>
+        <div className="device-evidence-record" key={record.id}>
           <div className="ev-player-details">
             <strong>{new Date(record.updatedAt).toLocaleString()}</strong>
             <p>{labels[record.state]}{record.complete === false ? " · Recovered excerpt" : ""}</p>

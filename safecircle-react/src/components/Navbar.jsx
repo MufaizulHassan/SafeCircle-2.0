@@ -114,18 +114,18 @@ export default function Navbar() {
           </NavLink>
 
           <NavLink to="/volunteer-register" className={linkClass} onClick={handleNavClick}>
-            Volunteer
+            Volunteer program
           </NavLink>
           <NavLink to="/volunteer-dashboard" className={linkClass} onClick={handleNavClick}>
-            Dashboard
+            Volunteer dashboard
           </NavLink>
           <NavLink to="/evidence" className={linkClass} onClick={handleNavClick}>
-            Evidence
+            Evidence Vault
           </NavLink>
 
           {user?.role === "admin" && (
             <NavLink to="/admin-dashboard" className={linkClass} onClick={handleNavClick}>
-              Admin
+              Admin dashboard
             </NavLink>
           )}
           {!user && (
@@ -149,13 +149,14 @@ export default function Navbar() {
               onClick={toggleAccountMenu}
               aria-label="Account options"
               aria-expanded={dropdownOpen}
+              aria-controls={dropdownOpen ? "account-options" : undefined}
               title={user.name || "User profile"}
             >
               {user.name?.[0]?.toUpperCase() || "U"}
             </button>
 
             {dropdownOpen && (
-              <div className="profile-dropdown">
+              <div className="profile-dropdown" id="account-options">
                 <div className="profile-dropdown-header">
                   <div className="profile-avatar profile-avatar--sm">
                     {user.name?.[0]?.toUpperCase() || "U"}
