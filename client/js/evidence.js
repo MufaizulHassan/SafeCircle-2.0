@@ -9,10 +9,30 @@ async function openDB() {
   return (await recovery()).openEvidenceDatabase();
 }
 
-async function loadDeviceQueue() {
+function deviceSession() {
   const user = JSON.parse(localStorage.getItem("sc_user") || "null");
-  const ownerId = user?._id || user?.id;
-  const token = localStorage.getItem("sc_token");
+  return { ownerId: user?._id || user?.id, token: localStorage.getItem("sc_token") };
+}
+
+function deviceRequest(token) {
+  return async (path, options) => {
+    if (localStorage.getItem("sc_token") !== token) throw new Error("The recording session changed.");
+    const res = await fetch(path, {
+      ...options, signal: AbortSignal.timeout(120_000),
+      headers: { ...options.headers, Authorization: `Bearer ${token}` },
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const error = new Error(body.message || "Upload failed.");
+      error.status = res.status;
+      throw error;
+    }
+    return body;
+  };
+}
+
+async function loadDeviceQueue() {
+  const { ownerId, token } = deviceSession();
   if (!ownerId || !token) return;
   const evidence = await recovery();
   const records = await evidence.listDeviceRecordings(ownerId);
@@ -44,21 +64,7 @@ async function loadDeviceQueue() {
           if (record.state === "recording" && !await evidence.recoverRecording(record.id, ownerId)) {
             throw new Error("The recording is active or has no recoverable video.");
           }
-          await evidence.syncDeviceRecordings(ownerId, async (path, options) => {
-            if (localStorage.getItem("sc_token") !== token) throw new Error("The recording session changed.");
-            const res = await fetch(path, {
-              ...options, signal: AbortSignal.timeout(120_000),
-              headers: { ...options.headers, Authorization: `Bearer ${token}` },
-            });
-            const body = await res.json();
-            if (!res.ok) {
-              const error = new Error(body.message || "Upload failed.");
-              error.status = res.status;
-              throw error;
-            }
-            return body;
-          });
-          await Promise.all([loadDeviceQueue(), loadSyncedEvidence()]);
+          await evidence.syncDeviceRecordings(ownerId, deviceRequest(token));
         }
       } catch (error) {
         row.append(document.createTextNode(error.message));
@@ -275,7 +281,16 @@ document.addEventListener("DOMContentLoaded", () => {
   loadEvidences();
   loadSyncedEvidence();
   loadDeviceQueue().catch(() => {});
-  window.addEventListener("online", () => loadDeviceQueue().catch(() => {}));
+  const { ownerId, token } = deviceSession();
+  if (ownerId && token) {
+    recovery().then(({ subscribeToDeviceEvidence, watchDeviceRecordings }) => {
+      subscribeToDeviceEvidence(ownerId, (state) => {
+        loadDeviceQueue().catch(() => {});
+        if (state === "synced") loadSyncedEvidence();
+      });
+      watchDeviceRecordings(ownerId, deviceRequest(token));
+    }).catch(() => {});
+  }
 
   document.getElementById("clearAllBtn").addEventListener("click", async () => {
     if (!confirm("Delete ALL recordings permanently? This cannot be undone.")) return;

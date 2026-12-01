@@ -2,6 +2,7 @@ const RECORDS = "evidenceDrafts";
 const CHUNKS = "evidenceChunks";
 const activeDrafts = new Map();
 const syncing = new Map();
+const changes = new EventTarget();
 const RECOVERY_DELAY = 2 * 60 * 1000;
 let connection;
 
@@ -240,12 +241,11 @@ export async function prepareCapture(recorder, { ownerId, incidentId, location, 
           return;
         }
         onStatus("Evidence saved on this device. Upload pending.");
-        await syncDeviceRecordings(ownerId, request, (id, state) => {
-          if (id !== draft.id) return;
-          if (state === "synced") onStatus("Evidence synced to the server.");
-          if (state === "failed") onStatus("Evidence is saved on this device. Upload will retry.");
-          if (state === "blocked") onStatus("Evidence is saved on this device. Open the Evidence Vault for upload details.");
-        });
+        await syncDeviceRecordings(ownerId, request);
+        const saved = await getRecord(draft.id);
+        if (saved?.state === "synced") onStatus("Evidence synced to the server.");
+        if (saved?.state === "failed") onStatus("Evidence is saved on this device. Upload will retry.");
+        if (saved?.state === "blocked") onStatus("Evidence is saved on this device. Open the Evidence Vault for upload details.");
       } else if (fallback.length) {
         const blob = new Blob(fallback, { type: mimeType });
         const form = new FormData();
@@ -272,27 +272,79 @@ export async function prepareCapture(recorder, { ownerId, incidentId, location, 
   };
 }
 
-export function syncDeviceRecordings(ownerId, request, onProgress = () => {}) {
-  if (syncing.has(ownerId)) return syncing.get(ownerId);
-  const work = (async () => {
-    const records = await listDeviceRecordings(ownerId);
-    for (const record of records.filter((item) => item.state === "pending" || item.state === "failed")) {
-      await withAvailableLock(record.id, async () => {
-        const current = await getRecord(record.id);
-        if (!current || current.state === "synced") return;
-        onProgress(current.id, "uploading");
-        try {
-          const evidenceId = await upload(current, request);
-          await writeRecord({ ...current, state: "synced", evidenceId, error: null });
-          onProgress(current.id, "synced");
-        } catch (error) {
-          const state = [400, 404, 410, 413].includes(error.status) ? "blocked" : "failed";
-          await writeRecord({ ...current, state, error: error.message });
-          onProgress(current.id, state);
+export function subscribeToDeviceEvidence(ownerId, listener) {
+  const notify = ({ detail }) => {
+    if (detail.ownerId === ownerId) listener(detail.state);
+  };
+  changes.addEventListener("change", notify);
+  return () => changes.removeEventListener("change", notify);
+}
+
+function notifyDeviceEvidence(ownerId, state) {
+  changes.dispatchEvent(new CustomEvent("change", { detail: { ownerId, state } }));
+}
+
+function canSync(record) {
+  return record.state === "pending" || record.state === "failed"
+    || (record.state === "recording" && !!navigator.locks)
+    // Older clients permanently blocked recordings when the upload session disappeared.
+    || (record.state === "blocked" && record.error === "Upload not found");
+}
+
+async function syncQueue(ownerId, request) {
+  const records = await listDeviceRecordings(ownerId);
+  for (const record of records.filter(canSync)) {
+    await withAvailableLock(record.id, async () => {
+      let current = await getRecord(record.id);
+      if (current?.ownerId !== ownerId || !canSync(current)) return;
+      if (current.state === "recording") {
+        // The recorder in any open tab holds this lock until it stops.
+        current = await finalizeLocal(current, false);
+        if (!current) {
+          notifyDeviceEvidence(ownerId);
+          return;
         }
-      });
-    }
-  })().finally(() => syncing.delete(ownerId));
+      }
+
+      let result;
+      try {
+        const evidenceId = await upload(current, request);
+        result = { state: "synced", evidenceId, error: null };
+      } catch (error) {
+        const missingSession = error.status === 404 && error.message === "Upload not found";
+        const blocked = !missingSession && [400, 404, 410, 413].includes(error.status);
+        result = { state: blocked ? "blocked" : "failed", error: error.message };
+      }
+      await writeRecord({ ...current, ...result });
+      notifyDeviceEvidence(ownerId, result.state);
+    });
+  }
+}
+
+export function syncDeviceRecordings(ownerId, request) {
+  // A recording can finish after the current pass has read the device queue.
+  const previous = syncing.get(ownerId);
+  const sync = () => syncQueue(ownerId, request);
+  const work = (previous ? previous.then(sync, sync) : sync()).finally(() => {
+    if (syncing.get(ownerId) === work) syncing.delete(ownerId);
+  });
   syncing.set(ownerId, work);
   return work;
+}
+
+export function watchDeviceRecordings(ownerId, request) {
+  const sync = () => {
+    if (!document.hidden && navigator.onLine && !syncing.has(ownerId)) {
+      syncDeviceRecordings(ownerId, request).catch(() => {});
+    }
+  };
+  const timer = setInterval(sync, 30_000);
+  window.addEventListener("online", sync);
+  document.addEventListener("visibilitychange", sync);
+  sync();
+  return () => {
+    clearInterval(timer);
+    window.removeEventListener("online", sync);
+    document.removeEventListener("visibilitychange", sync);
+  };
 }

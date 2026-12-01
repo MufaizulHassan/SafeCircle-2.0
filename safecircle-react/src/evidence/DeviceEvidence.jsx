@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { evidenceRequest } from "./request";
 import {
-  deleteDeviceRecording, getDeviceRecording, listDeviceRecordings, recoverRecording, syncDeviceRecordings,
+  deleteDeviceRecording, getDeviceRecording, listDeviceRecordings, recoverRecording,
+  subscribeToDeviceEvidence, syncDeviceRecordings,
 } from "./recovery";
 
 const labels = {
@@ -20,21 +21,17 @@ export default function DeviceEvidence({ ownerId, onSynced }) {
     setRecords(await listDeviceRecordings(ownerId));
   }, [ownerId]);
 
-  const retry = useCallback(async () => {
-    let synced = false;
-    await syncDeviceRecordings(ownerId, evidenceRequest(ownerId), (_id, state) => {
-      if (state === "synced") synced = true;
-    });
-    await refresh();
-    if (synced) onSynced();
-  }, [ownerId, refresh, onSynced]);
+  const retry = () => syncDeviceRecordings(ownerId, evidenceRequest(ownerId));
 
   useEffect(() => {
-    const sync = () => retry().catch(() => {});
-    sync();
-    window.addEventListener("online", sync);
-    return () => window.removeEventListener("online", sync);
-  }, [retry]);
+    const update = (state) => {
+      refresh().catch(() => {});
+      if (state === "synced") onSynced();
+    };
+    const unsubscribe = subscribeToDeviceEvidence(ownerId, update);
+    update();
+    return unsubscribe;
+  }, [ownerId, refresh, onSynced]);
 
   const run = async (action) => {
     setBusy(true);

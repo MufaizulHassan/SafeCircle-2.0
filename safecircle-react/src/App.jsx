@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { useSelector } from "react-redux";
 import { Routes, Route } from "react-router-dom";
 import Navbar from "./components/Navbar";
 import Footer from "./components/Footer";
@@ -11,11 +13,16 @@ import AdminDashboard from "./pages/AdminDashboard";
 import EvidenceViewer from "./pages/EvidenceViewer";
 import VolunteerRegister from "./pages/VolunteerRegister";
 import NotFound from "./pages/NotFound";
-
-
-
+import { watchDeviceRecordings } from "./evidence/recovery";
+import { accountId, evidenceRequest } from "./evidence/request";
 
 function App() {
+  const { user, token } = useSelector((state) => state.auth);
+  const ownerId = accountId(user);
+  useEffect(() => {
+    if (ownerId && token) return watchDeviceRecordings(ownerId, evidenceRequest(ownerId));
+  }, [ownerId, token]);
+
   return (
     <>
       <a className="skip-link" href="#main-content">Skip to content</a>

@@ -580,14 +580,12 @@ async function startEmergencyRecording() {
   }
 }
 
-async function retryEvidence() {
-  const ownerId = evidenceOwner();
-  if (!ownerId) return;
-  const { syncDeviceRecordings } = await import("/shared/evidence-recovery.js");
-  await syncDeviceRecordings(ownerId, evidenceRequest(ownerId));
+const recordingOwner = evidenceOwner();
+if (recordingOwner) {
+  import("/shared/evidence-recovery.js").then(({ watchDeviceRecordings }) => {
+    watchDeviceRecordings(recordingOwner, evidenceRequest(recordingOwner));
+  }).catch(() => {});
 }
-window.addEventListener("online", () => retryEvidence().catch(() => {}));
-setInterval(() => retryEvidence().catch(() => {}), 30_000);
 
 /* -----------------------------------------------------
    MAIN ALERT PROCESS

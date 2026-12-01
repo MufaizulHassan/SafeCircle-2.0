@@ -32,7 +32,7 @@ const volunteerIcon = L.icon({
 import { socket, connectSocket, requestSocket } from "../socket";
 import { apiFetch } from "../api/fetch";
 import { refreshRoute } from "../api/route";
-import { prepareCapture, syncDeviceRecordings } from "../evidence/recovery";
+import { prepareCapture } from "../evidence/recovery";
 import { accountId, evidenceRequest } from "../evidence/request";
 
 function haversineKm(lat1, lon1, lat2, lon2) {
@@ -78,18 +78,6 @@ export default function Home() {
     const time = new Date().toLocaleTimeString();
     setSystemEvents((prev) => [{ message, time }, ...prev]);
   };
-
-  useEffect(() => {
-    if (!ownerId || !token) return;
-    const sync = () => syncDeviceRecordings(ownerId, evidenceRequest(ownerId)).catch(() => {});
-    const timer = setInterval(sync, 30_000);
-    window.addEventListener("online", sync);
-    sync();
-    return () => {
-      clearInterval(timer);
-      window.removeEventListener("online", sync);
-    };
-  }, [ownerId, token]);
 
   const startRecording = async () => {
     const incidentId = emergencyIdRef.current;
