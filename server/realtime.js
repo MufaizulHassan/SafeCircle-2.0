@@ -4,6 +4,7 @@ const User = require("./models/User");
 const Emergency = require("./models/Emergency");
 const { upsertPresence, listPresence: readPresence, deletePresence, setPresenceLocation, assignPresence, PRESENCE_MS } = require("./services/presence");
 const { classifyTranscript } = require("./services/nlp-client");
+const { configureNlpRelay } = require("./services/nlp-relay");
 
 const OPEN = ["SEARCHING", "ACTIVE"];
 const SEARCH_INTERVAL = 30_000;
@@ -18,7 +19,6 @@ const DISTRESS_KEYWORDS = [
   "mat", "chhod", "bhago", "koi hai", "ayuda", "socorro", "au secours",
   "aidez", "por favor", "hilfe", "aiuto", "pomoc",
 ];
-const SEVERITY_ORDER = { low: 0, medium: 1, high: 2, critical: 3 };
 
 const incidentRoom = (id) => `emergency_${id}`;
 const userRoom = (id) => `user:${id}`;
@@ -43,6 +43,7 @@ function distanceKm(a, b) {
 }
 
 function registerRealtime(io) {
+  const classifyWithRelay = configureNlpRelay(io);
   let stopping = false;
   let worker;
   let ticking = false;
@@ -621,19 +622,17 @@ function registerRealtime(io) {
       if (!text || !isId(data.emergencyId) || !socket.rooms.has(incidentRoom(data.emergencyId))) return;
       const query = { _id: data.emergencyId, userId: user.id, status: { $in: OPEN } };
       if (!await Emergency.exists(query)) return;
-      const normalized = text.toLowerCase();
-      const keywordHit = DISTRESS_KEYWORDS.some((word) => normalized.includes(word));
-      const result = await classifyTranscript(text);
+      const result = await classifyTranscript(text, classifyWithRelay);
       const current = await Emergency.findOne(query).select("responders");
       if (!current) return;
-      const keywordSeverity = keywordHit ? "high" : "low";
-      const modelSeverity = Object.hasOwn(SEVERITY_ORDER, result?.severity) ? result.severity : "low";
-      const severity = SEVERITY_ORDER[modelSeverity] >= SEVERITY_ORDER[keywordSeverity] ? modelSeverity : keywordSeverity;
+      const normalized = result ? "" : text.toLowerCase();
+      const keywordHit = !result && DISTRESS_KEYWORDS.some((word) => normalized.includes(word));
+      const severity = result?.severity ?? (keywordHit ? "high" : "low");
       const summary = {
         severity, emergencyId: data.emergencyId, victimSocketId: user.id,
         emotion: result?.emotion || "unclassified", intensity: result?.intensity ?? null,
         severity_score: result?.severity_score ?? null, confidence_profile: result?.confidence_profile,
-        keyword_triggered: keywordHit && severity !== modelSeverity, time: new Date().toISOString(),
+        keyword_triggered: keywordHit, time: new Date().toISOString(),
       };
       io.to([incidentRoom(data.emergencyId), "admins"]).emit("sos-severity-update", { ...summary, text });
       const pending = current.responders.filter((item) => item.status === "PENDING");

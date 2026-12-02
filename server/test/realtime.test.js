@@ -92,7 +92,8 @@ test("SOS retries, late dispatch, mission recovery, transcript privacy and verif
   app.use("/api/system", systemRoutes);
   app.use("/api/auth", authRoutes);
   app.use("/api/evidence", evidenceRoutes);
-  app.post("/test-nlp", (_req, res) => res.sendStatus(503));
+  let modelResponse;
+  app.post("/test-nlp", (_req, res) => modelResponse ? res.json(modelResponse) : res.sendStatus(503));
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -171,6 +172,15 @@ test("SOS retries, late dispatch, mission recovery, transcript privacy and verif
   assert.equal((await ownerSeverity).severity, "high");
   assert.equal((await pendingSeverity).text, undefined);
   assert.deepEqual(unrelatedUpdates, []);
+  modelResponse = { emotion: "joy", severity: "low", intensity: 0.199, severity_score: 0 };
+  const primarySeverity = waitFor(firstTab, "sos-severity-update");
+  firstTab.emit("sos-transcript-chunk", { emergencyId, text: "Help please" });
+  const prediction = await primarySeverity;
+  assert.equal(prediction.severity, "low");
+  assert.equal(prediction.severity_score, 0);
+  assert.equal(prediction.keyword_triggered, false);
+  modelResponse = undefined;
+
 
   const responderTab = await socketFor(responder);
   await request(responderTab, "volunteer-online", location);

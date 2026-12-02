@@ -21,7 +21,7 @@ function configuredEndpoint() {
   }
 }
 
-async function classifyTranscript(text) {
+async function classifyHttp(text) {
   const url = configuredEndpoint();
   if (!url) return null;
   try {
@@ -32,16 +32,28 @@ async function classifyTranscript(text) {
       redirect: "error", signal: AbortSignal.timeout(1500),
     });
     if (!response.ok) return null;
-    const result = await response.json();
-    if (!["low", "medium", "high", "critical"].includes(result?.severity) ||
-        !["sadness", "anger", "love", "surprise", "fear", "joy"].includes(result.emotion) ||
-        ![result.intensity, result.severity_score].every((number) => Number.isFinite(number) && number >= 0 && number <= 1)) {
-      return null;
-    }
-    return result;
+    return await response.json();
   } catch {
     return null;
   }
+}
+
+async function classifyTranscript(text, relay) {
+  if (process.env.NLP_ENABLED === "false") return null;
+  const result = process.env.NLP_MODE === "relay" ? await relay?.(text) : await classifyHttp(text);
+  if (!["low", "medium", "high", "critical"].includes(result?.severity) ||
+      !["sadness", "anger", "love", "surprise", "fear", "joy"].includes(result.emotion) ||
+      ![result.intensity, result.severity_score].every((number) => Number.isFinite(number) && number >= 0 && number <= 1)) {
+    return null;
+  }
+  const { emotion, severity, intensity, severity_score } = result;
+  const confidence = Object.entries(result.confidence_profile || {}).filter(([label, score]) =>
+    ["sadness", "anger", "love", "surprise", "fear", "joy"].includes(label) &&
+    Number.isFinite(score) && score >= 0 && score <= 1);
+  return {
+    emotion, severity, intensity, severity_score,
+    ...(confidence.length ? { confidence_profile: Object.fromEntries(confidence) } : {}),
+  };
 }
 
 module.exports = { classifyTranscript };
