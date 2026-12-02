@@ -3,6 +3,7 @@ const { decodeSession, sessionMatchesUser } = require("./middleware/auth");
 const User = require("./models/User");
 const Emergency = require("./models/Emergency");
 const { upsertPresence, listPresence: readPresence, deletePresence, setPresenceLocation, assignPresence, PRESENCE_MS } = require("./services/presence");
+const { classifyTranscript } = require("./services/nlp-client");
 
 const OPEN = ["SEARCHING", "ACTIVE"];
 const SEARCH_INTERVAL = 30_000;
@@ -39,22 +40,6 @@ function distanceKm(a, b) {
   const distance = Math.sin(dLat / 2) ** 2
     + Math.cos(radians(a.lat)) * Math.cos(radians(b.lat)) * Math.sin(dLon / 2) ** 2;
   return 6371 * 2 * Math.asin(Math.sqrt(Math.min(1, distance)));
-}
-
-async function classifyTranscript(text) {
-  try {
-    const headers = { "Content-Type": "application/json" };
-    if (process.env.NLP_SECRET) headers["x-nlp-secret"] = process.env.NLP_SECRET;
-    const response = await fetch(process.env.NLP_SERVICE_URL || "http://localhost:8000/classify", {
-      method: "POST",
-      headers,
-      signal: AbortSignal.timeout(1500),
-      body: JSON.stringify({ text }),
-    });
-    return response.ok ? await response.json() : null;
-  } catch {
-    return null;
-  }
 }
 
 function registerRealtime(io) {

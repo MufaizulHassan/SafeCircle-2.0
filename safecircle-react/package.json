@@ -29,5 +29,10 @@
     "eslint-plugin-react-refresh": "^0.5.2",
     "globals": "^17.6.0",
     "vite": "^8.0.12"
+  },
+  "overrides": {
+    "engine.io-client": {
+      "ws": "8.23.1"
+    }
   }
 }
