@@ -358,8 +358,10 @@ export default function Home() {
     const onStopped = ({ emergencyId }) => finishIncident(emergencyId);
     const onSeverity = (data) => {
       if (data.emergencyId !== emergencyIdRef.current) return;
-      setSeverity(data.severity);
-      addSystemEvent(`🧠 AI: "${data.text}" → ${data.emotion.toUpperCase()} (${data.severity.toUpperCase()})`);
+      const score = Number.isFinite(data.severity_score) ? data.severity_score : null;
+      setSeverity({ level: data.severity, score });
+      const source = score === null ? "Fallback" : `AI · ${data.emotion.toUpperCase()}`;
+      addSystemEvent(`${source}: "${data.text}" → ${data.severity.toUpperCase()}`);
     };
 
     socket.on("connect", syncIncident);
@@ -500,9 +502,12 @@ export default function Home() {
           </div>
 
           {severity && (
-            <div className={`severity-badge severity-${severity}`}>
-              <span>AI severity</span>
-              <strong>{severity}</strong>
+            <div className={`severity-badge severity-${severity.level}`} role="status">
+              <span>{severity.score === null ? "Fallback severity" : "AI severity"}</span>
+              <strong>{severity.level}</strong>
+              {severity.score !== null && (
+                <span aria-label="Model severity score">{`${Math.round(severity.score * 100)}/100`}</span>
+              )}
             </div>
           )}
 
