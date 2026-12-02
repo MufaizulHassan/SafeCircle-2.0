@@ -55,6 +55,8 @@ const emergencySchema = new mongoose.Schema(
     // Only open incidents created by the current server have this key.
     // Legacy incidents are still found by their owner and status.
     activeKey: String,
+    // Highest published severity while the incident remains open.
+    severityRank: { type: Number, min: 0, max: 3 },
 
     // Timestamps for terminal states
     completedAt: Date,

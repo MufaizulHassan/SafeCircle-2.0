@@ -31,6 +31,7 @@ const volunteerIcon = L.icon({
 
 import { socket, connectSocket, requestSocket } from "../socket";
 import { apiFetch } from "../api/fetch";
+import { mergeSeverity, severityLabel } from "../severity";
 import { refreshRoute } from "../api/route";
 import { prepareCapture } from "../evidence/recovery";
 import { accountId, evidenceRequest } from "../evidence/request";
@@ -56,6 +57,7 @@ export default function Home() {
   const [respondingVolunteer, setRespondingVolunteer] = useState(null);
   const [distanceRemaining, setDistanceRemaining] = useState(null);
   const [severity, setSeverity] = useState(null);
+  const severityRef = useRef(null);
   const userLocation = useRef({ lat: null, lon: null });
   const mapRef = useRef(null);
   const mapInstance = useRef(null);
@@ -284,6 +286,14 @@ export default function Home() {
     }
   };
 
+  const showSeverity = (data) => {
+    const previous = severityRef.current;
+    severityRef.current = mergeSeverity(previous, data);
+    if (severityRef.current === previous) return false;
+    setSeverity(severityRef.current);
+    return true;
+  };
+
   const showIncident = (incident) => {
     if (closedIncidents.current.has(incident.emergencyId)) return false;
     if (emergencyIdRef.current !== incident.emergencyId) {
@@ -291,8 +301,11 @@ export default function Home() {
       dispatchAttempts.current = 0;
       acceptedCount.current = 0;
       trackedResponder.current = null;
+      severityRef.current = null;
+      setSeverity(null);
     }
     emergencyIdRef.current = incident.emergencyId;
+    if (incident.severity) showSeverity(incident);
     notifiedCount.current = Math.max(notifiedCount.current, incident.notified || 0);
     dispatchAttempts.current = Math.max(dispatchAttempts.current, incident.attempted || 0);
     acceptedCount.current = incident.accepted || 0;
@@ -309,6 +322,7 @@ export default function Home() {
     setAlertActive(false);
     setRespondingVolunteer(null);
     setDistanceRemaining(null);
+    severityRef.current = null;
     setSeverity(null);
     setStatusMessage("Emergency ended. System ready.");
     addSystemEvent("✅ Emergency ended");
@@ -358,10 +372,8 @@ export default function Home() {
     const onStopped = ({ emergencyId }) => finishIncident(emergencyId);
     const onSeverity = (data) => {
       if (data.emergencyId !== emergencyIdRef.current) return;
-      const score = Number.isFinite(data.severity_score) ? data.severity_score : null;
-      setSeverity({ level: data.severity, score });
-      const source = score === null ? "Fallback" : `AI · ${data.emotion.toUpperCase()}`;
-      addSystemEvent(`${source}: "${data.text}" → ${data.severity.toUpperCase()}`);
+      if (!showSeverity(data)) return;
+      addSystemEvent(`${severityLabel(data)}: "${data.text}" → ${data.severity.toUpperCase()}`);
     };
 
     socket.on("connect", syncIncident);
@@ -502,11 +514,11 @@ export default function Home() {
           </div>
 
           {severity && (
-            <div className={`severity-badge severity-${severity.level}`} role="status">
-              <span>{severity.score === null ? "Fallback severity" : "AI severity"}</span>
-              <strong>{severity.level}</strong>
-              {severity.score !== null && (
-                <span aria-label="Model severity score">{`${Math.round(severity.score * 100)}/100`}</span>
+            <div className={`severity-badge severity-${severity.severity}`} role="status">
+              <span>{severityLabel(severity)}</span>
+              <strong>{severity.severity}</strong>
+              {Number.isFinite(severity.severity_score) && (
+                <span aria-label="Model severity score">{`${Math.round(severity.severity_score * 100)}/100`}</span>
               )}
             </div>
           )}

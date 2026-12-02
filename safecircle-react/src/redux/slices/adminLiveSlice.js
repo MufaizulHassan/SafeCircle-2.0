@@ -1,5 +1,6 @@
 import { createSlice } from "@reduxjs/toolkit";
 import { logout } from "./authSlice.js";
+import { mergeSeverity } from "../../severity.js";
 
 // Same idea as volunteerLiveSlice — keeps AdminDashboard's live socket
 // data outside the component so it survives you clicking to another
@@ -17,6 +18,8 @@ const adminLiveSlice = createSlice({
   reducers: {
     addAlert(state, action) {
       const incident = action.payload;
+      if (incident.severity) state.alertSeverities[incident.emergencyId] =
+        mergeSeverity(state.alertSeverities[incident.emergencyId], incident);
       const index = state.alerts.findIndex((alert) => alert.emergencyId === incident.emergencyId);
       if (index < 0) state.alerts.unshift(incident);
       else state.alerts[index] = { ...incident, notified: Math.max(state.alerts[index].notified, incident.notified) };
@@ -24,6 +27,10 @@ const adminLiveSlice = createSlice({
     setAdminSnapshot(state, action) {
       state.alerts = action.payload.incidents;
       state.onlineVolunteers = action.payload.volunteers;
+      for (const incident of state.alerts) {
+        if (incident.severity) state.alertSeverities[incident.emergencyId] =
+          mergeSeverity(state.alertSeverities[incident.emergencyId], incident);
+      }
       const activeIds = new Set(state.alerts.map((alert) => alert.emergencyId));
       for (const id of Object.keys(state.alertSeverities)) {
         if (!activeIds.has(id)) delete state.alertSeverities[id];
@@ -39,11 +46,13 @@ const adminLiveSlice = createSlice({
       state.onlineVolunteers = state.onlineVolunteers.filter((v) => v.socketId !== action.payload);
     },
     setLiveAI(state, action) {
-      state.liveAI = action.payload;
+      const severity = action.payload;
+      state.liveAI = mergeSeverity(state.alertSeverities[severity.emergencyId], severity);
     },
     setAlertSeverity(state, action) {
-      const { emergencyId, ...severity } = action.payload;
-      if (emergencyId) state.alertSeverities[emergencyId] = severity;
+      const severity = action.payload;
+      if (severity.emergencyId) state.alertSeverities[severity.emergencyId] =
+        mergeSeverity(state.alertSeverities[severity.emergencyId], severity);
     },
     clearIncident(state, action) {
       const emergencyId = action.payload;

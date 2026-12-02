@@ -1,3 +1,4 @@
+import { severityLabel } from "../severity";
 import { useState, useEffect, useRef } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import L from "leaflet";
@@ -502,7 +503,7 @@ export default function AdminDashboard() {
                 {liveAI.severity === "high" && "🟠 "}
                 {liveAI.severity === "medium" && "🟡 "}
                 {liveAI.severity === "low" && "🟢 "}
-                CLASSIFIED SEVERITY: {liveAI.severity?.toUpperCase()}
+                {severityLabel(liveAI)}: {liveAI.severity?.toUpperCase()}
               </div>
             </div>
           ) : (

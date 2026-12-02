@@ -1,3 +1,4 @@
+import { severityLabel } from "../severity";
 import { useEffect, useRef } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import L from "leaflet";
@@ -261,9 +262,11 @@ export default function VolunteerDashboard() {
       if (!known) addLog(`🚨 New alert received — ${data.distance} km away`);
     };
     const onSeverity = ({ emergencyId, ...data }) => {
+      if (closedIncidents.current.has(emergencyId)) return;
       dispatch(setLiveAI({ ...data, emergencyId }));
       dispatch(setAlertSeverity({ ...data, emergencyId }));
-      addLog(`🧠 AI: ${data.emotion?.toUpperCase()} — ${data.severity?.toUpperCase()}`);
+      const effective = store.getState().volunteerLive.liveAI;
+      if (effective) addLog(`${severityLabel(effective)} — ${effective.severity.toUpperCase()}`);
     };
     const onLocation = ({ emergencyId, lat, lon }) => {
       const { activeMission } = store.getState().volunteerLive;
@@ -569,7 +572,7 @@ export default function VolunteerDashboard() {
               {liveAI.severity === "high" && "🟠 "}
               {liveAI.severity === "medium" && "🟡 "}
               {liveAI.severity === "low" && "🟢 "}
-              SEVERITY: {liveAI.severity?.toUpperCase()}
+              {severityLabel(liveAI)}: {liveAI.severity?.toUpperCase()}
             </div>
           </div>
         </div>

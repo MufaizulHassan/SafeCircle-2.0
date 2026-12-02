@@ -472,6 +472,16 @@ test("SOS retries, late dispatch, mission recovery, transcript privacy and verif
     skip: !hello.setName && "Requires a local MongoDB replica set.",
   }, async (test) => {
     realtime.stop();
+    const previousStaging = process.env.SAFECIRCLE_STAGING;
+    const previousSafety = process.env.SEVERITY_SAFETY_FLOOR;
+    process.env.SAFECIRCLE_STAGING = "true";
+    process.env.SEVERITY_SAFETY_FLOOR = "true";
+    test.after(() => {
+      if (previousStaging === undefined) delete process.env.SAFECIRCLE_STAGING;
+      else process.env.SAFECIRCLE_STAGING = previousStaging;
+      if (previousSafety === undefined) delete process.env.SEVERITY_SAFETY_FLOOR;
+      else process.env.SEVERITY_SAFETY_FLOOR = previousSafety;
+    });
     const nodes = [0, 1].map(() => {
       const http = require("node:http").createServer();
       const socketServer = new Server(http);
@@ -496,8 +506,9 @@ test("SOS retries, late dispatch, mission recovery, transcript privacy and verif
     };
     const area = { lat: -30, lon: 40 };
     const volunteer = await account("distributed-volunteer", "volunteer");
+    const distributedOwner = await account("distributed-owner-a", "user");
     const [ownerA, ownerB, volunteerA, volunteerB] = await Promise.all([
-      open(nodes[0], await account("distributed-owner-a", "user")),
+      open(nodes[0], distributedOwner),
       open(nodes[1], await account("distributed-owner-b", "user")),
       open(nodes[0], volunteer), open(nodes[1], volunteer),
     ]);
@@ -506,6 +517,34 @@ test("SOS retries, late dispatch, mission recovery, transcript privacy and verif
     const a = (await request(ownerA, "sos-alert", area)).incident.emergencyId;
     assert.equal((await remoteAlert).emergencyId, a);
     assert.equal((await request(ownerA, "sync-emergency")).incident.notified, 0);
+    const ownerOnB = await open(nodes[1], distributedOwner);
+    assert.equal((await request(ownerOnB, "sync-emergency")).incident.emergencyId, a);
+
+    // A later context-only chunk and a delayed Low prediction cannot lower a live incident.
+    const incidentUpdate = (socket, text) => waitFor(socket, "sos-severity-update", (update) => update.text === text);
+    modelResponse = { emotion: "joy", severity: "low", intensity: 0.199, severity_score: 0 };
+    const drill = "This is a drill. Someone is not breathing.";
+    const quiet = incidentUpdate(ownerA, drill);
+    ownerOnB.emit("sos-transcript-chunk", { emergencyId: a, text: drill });
+    assert.equal((await quiet).severity_source, "context");
+    const active = "मेरी माँ बेहोश हैं और साँस नहीं ले रही हैं।";
+    const serious = incidentUpdate(ownerOnB, active);
+    ownerA.emit("sos-transcript-chunk", { emergencyId: a, text: active });
+    const floor = await serious;
+    assert.equal(floor.severity, "critical");
+    assert.equal(floor.severity_source, "safety_floor");
+    assert.equal(floor.severity_score, null);
+    const benign = "I am reading a book.";
+    const retained = incidentUpdate(ownerA, benign);
+    ownerOnB.emit("sos-transcript-chunk", { emergencyId: a, text: benign });
+    assert.equal((await retained).severity_source, "incident_peak");
+    const reconnection = await open(nodes[1], distributedOwner);
+    const snapshot = (await request(reconnection, "sync-emergency")).incident;
+    assert.equal(snapshot.severity, "critical");
+    assert.equal(snapshot.severity_source, "incident_peak");
+    assert.equal((await Emergency.findById(a).lean()).severityRank, 3);
+    modelResponse = undefined;
+
     nodes[0].realtime.stop();
     const retried = waitFor(volunteerB, "incoming-alert", ({ emergencyId }) => emergencyId === a);
     await Emergency.updateOne({ _id: a }, { $set: { nextDispatchAt: new Date(0), "responders.$[].nextDeliveryAt": new Date(0) } });

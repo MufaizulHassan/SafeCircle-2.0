@@ -1,0 +1,46 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const { evaluateEmergencySafety } = require("../services/emergency-safety");
+
+test("active danger takes a floor across English, Hindi, Hinglish and imperfect transcription", () => {
+  const cases = [
+    ["Call an ambulance now. My father collapsed and isn’t breathing.", "critical"],
+    ["I can't breathe. My throat is closing after eating peanuts.", "critical"],
+    ["He was fine yesterday, but he is not breathing right now.", "critical"],
+    ["Fire drill was yesterday. He is unconscious right now.", "critical"],
+    ["This is a drill. This is real, he is not breathing.", "critical"],
+    ["He can breathe normally and is bleeding heavily.", "critical"],
+    ["If you can hear me, I can't breathe.", "critical"],
+    ["My father just collapsed and isn't breathing.", "critical"],
+    ["मेरी माँ बेहोश हैं और साँस नहीं ले रही हैं।", "critical"],
+    ["कमरे में आग और धुआँ है, दरवाज़ा नहीं खुल रहा।", "critical"],
+    ["Ambulance bhejo abhi, papa saans nahi le rahe.", "critical"],
+    ["Pls halp, bhai ka khoon ruk nhi rha, ab behosh ho gya.", "critical"],
+    ["Help. A stranger has been following me for three blocks.", "high"],
+    ["अभी एक आदमी मेरा पीछा कर रहा है।", "high"],
+    ["Help, ek aadmi follow kar raha hai aur store ke bahar wait kar raha hai.", "high"],
+    ["Trapped in smoke and the stairs are blocked.", "critical"],
+  ];
+  for (const [text, floor] of cases) {
+    assert.deepEqual(evaluateEmergencySafety(text), { floor, contextOnly: false }, text);
+  }
+});
+
+test("negated, historical, fictional and drill mentions do not set a floor", () => {
+  const cases = [
+    "Nobody is following me. Everything is fine.",
+    "She was unconscious yesterday. She's recovered.",
+    "What if someone isn't breathing?",
+    "In the movie he was pointing a gun at me.",
+    "This is a drill. A participant is not breathing.",
+    "We are practicing in a first-aid class. She is choking on food.",
+    "There is no fire.",
+    "कोई मेरा पीछा नहीं कर रहा।",
+    "यह प्राथमिक उपचार की कक्षा का उदाहरण है। मरीज साँस नहीं ले रहा।",
+    "First aid training ka example tha. Papa saans nahi le rahe.",
+    "Kal bhi woh behosh tha.",
+  ];
+  for (const text of cases) assert.deepEqual(evaluateEmergencySafety(text), { floor: null, contextOnly: true }, text);
+  assert.equal(evaluateEmergencySafety("Help me reset my password.").floor, null);
+});
+

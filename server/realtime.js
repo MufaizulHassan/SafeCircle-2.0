@@ -5,6 +5,7 @@ const Emergency = require("./models/Emergency");
 const { upsertPresence, listPresence: readPresence, deletePresence, setPresenceLocation, assignPresence, PRESENCE_MS } = require("./services/presence");
 const { classifyTranscript } = require("./services/nlp-client");
 const { configureNlpRelay } = require("./services/nlp-relay");
+const { SEVERITY_LEVELS, evaluateEmergencySafety } = require("./services/emergency-safety");
 
 const OPEN = ["SEARCHING", "ACTIVE"];
 const SEARCH_INTERVAL = 30_000;
@@ -44,6 +45,7 @@ function distanceKm(a, b) {
 
 function registerRealtime(io) {
   const classifyWithRelay = configureNlpRelay(io);
+  const safetyEnabled = process.env.SAFECIRCLE_STAGING === "true" && process.env.SEVERITY_SAFETY_FLOOR === "true";
   let stopping = false;
   let worker;
   let ticking = false;
@@ -78,6 +80,11 @@ function registerRealtime(io) {
     };
   }
 
+  function savedSeverity(incident) {
+    const severity = safetyEnabled && SEVERITY_LEVELS[incident.severityRank];
+    return severity ? { severity, severity_source: "incident_peak" } : {};
+  }
+
   async function snapshot(incident) {
     return {
       emergencyId: incident.id,
@@ -86,6 +93,7 @@ function registerRealtime(io) {
       lon: incident.lon,
       status: incident.status,
       ...dispatchState(incident),
+      ...savedSeverity(incident),
       time: incident.createdAt,
       responders: await connectedResponders(incident.id),
     };
@@ -99,6 +107,7 @@ function registerRealtime(io) {
       lon: incident.lon,
       time: incident.createdAt,
       distance: distanceKm(incident, volunteer).toFixed(2),
+      ...savedSeverity(incident),
     };
   }
 
@@ -621,24 +630,59 @@ function registerRealtime(io) {
       const text = typeof data.text === "string" ? data.text.trim().slice(0, 2000) : "";
       if (!text || !isId(data.emergencyId) || !socket.rooms.has(incidentRoom(data.emergencyId))) return;
       const query = { _id: data.emergencyId, userId: user.id, status: { $in: OPEN } };
-      if (!await Emergency.exists(query)) return;
-      const result = await classifyTranscript(text, classifyWithRelay);
-      const current = await Emergency.findOne(query).select("responders");
-      if (!current) return;
-      const normalized = result ? "" : text.toLowerCase();
-      const keywordHit = !result && DISTRESS_KEYWORDS.some((word) => normalized.includes(word));
-      const severity = result?.severity ?? (keywordHit ? "high" : "low");
-      const summary = {
-        severity, emergencyId: data.emergencyId, victimSocketId: user.id,
-        emotion: result?.emotion || "unclassified", intensity: result?.intensity ?? null,
-        severity_score: result?.severity_score ?? null, confidence_profile: result?.confidence_profile,
-        keyword_triggered: keywordHit, time: new Date().toISOString(),
-      };
-      io.to([incidentRoom(data.emergencyId), "admins"]).emit("sos-severity-update", { ...summary, text });
-      const pending = current.responders.filter((item) => item.status === "PENDING");
-      if (pending.length) {
-        io.to(pending.map((item) => userRoom(item.userId))).except("admins").emit("sos-severity-update", summary);
+      async function publish({ severity, source, result, keywordHit = false }) {
+        const proposedRank = SEVERITY_LEVELS.indexOf(severity);
+        const current = safetyEnabled
+          ? await Emergency.findOneAndUpdate(query, { $max: { severityRank: proposedRank } }, {
+            returnDocument: "after", timestamps: false,
+          }).select("responders severityRank")
+          : await Emergency.findOne(query).select("responders");
+        if (!current) return -1;
+        const effectiveRank = safetyEnabled ? current.severityRank : proposedRank;
+        if (effectiveRank > proposedRank) {
+          source = "incident_peak";
+          result = null;
+        }
+        const summary = {
+          severity: SEVERITY_LEVELS[effectiveRank], emergencyId: data.emergencyId, victimSocketId: user.id,
+          emotion: result?.emotion || "unclassified", intensity: result?.intensity ?? null,
+          severity_score: result?.severity_score ?? null, confidence_profile: result?.confidence_profile,
+          keyword_triggered: keywordHit, time: new Date().toISOString(),
+          ...(safetyEnabled ? { severity_source: source } : {}),
+        };
+        io.to([incidentRoom(data.emergencyId), "admins"]).emit("sos-severity-update", { ...summary, text });
+        const pending = current.responders.filter((item) => item.status === "PENDING");
+        if (pending.length) {
+          io.to(pending.map((item) => userRoom(item.userId))).except("admins").emit("sos-severity-update", summary);
+        }
+        return effectiveRank;
       }
+
+      const safety = safetyEnabled ? evaluateEmergencySafety(text) : null;
+      if (safety?.contextOnly) {
+        await publish({ severity: "low", source: "context" });
+        return;
+      }
+      let floorRank = -1;
+      if (safety?.floor) {
+        // Protect explicit danger before asking the optional model.
+        floorRank = await publish({ severity: safety.floor, source: "safety_floor" });
+        if (floorRank < 0 || floorRank === SEVERITY_LEVELS.length - 1) return;
+      } else if (!await Emergency.exists(query)) {
+        return;
+      }
+
+      let result;
+      try {
+        result = await classifyTranscript(text, classifyWithRelay);
+      } catch (error) {
+        if (!safetyEnabled) throw error;
+        report(error);
+      }
+      const keywordHit = !result && DISTRESS_KEYWORDS.some((word) => text.toLowerCase().includes(word));
+      const severity = result?.severity ?? (keywordHit ? "high" : "low");
+      if (SEVERITY_LEVELS.indexOf(severity) <= floorRank) return;
+      await publish({ severity, source: result ? "model" : "keyword", result, keywordHit });
     });
 
     handle("emergency-ended", async () => ({

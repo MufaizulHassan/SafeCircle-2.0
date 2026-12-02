@@ -1,5 +1,6 @@
 import { createSlice } from "@reduxjs/toolkit";
 import { logout } from "./authSlice.js";
+import { mergeSeverity } from "../../severity.js";
 
 // This slice holds everything that used to live in VolunteerDashboard's
 // useState. Redux state lives outside the React component tree, so
@@ -38,12 +39,18 @@ const volunteerLiveSlice = createSlice({
     },
     addLiveAlert(state, action) {
       const incoming = action.payload;
+      if (incoming.severity) state.alertSeverities[incoming.emergencyId] =
+        mergeSeverity(state.alertSeverities[incoming.emergencyId], incoming);
       const index = state.liveAlerts.findIndex((alert) => alert.emergencyId === incoming.emergencyId);
       if (index < 0) state.liveAlerts.unshift(incoming);
       else state.liveAlerts[index] = incoming;
     },
     replaceLiveAlerts(state, action) {
       state.liveAlerts = action.payload;
+      for (const alert of state.liveAlerts) {
+        if (alert.severity) state.alertSeverities[alert.emergencyId] =
+          mergeSeverity(state.alertSeverities[alert.emergencyId], alert);
+      }
       const visible = new Set(state.liveAlerts.map((alert) => alert.emergencyId));
       if (state.activeMission) visible.add(state.activeMission.emergencyId);
       for (const id of Object.keys(state.alertSeverities)) {
@@ -58,14 +65,22 @@ const volunteerLiveSlice = createSlice({
       state.activeDistance = action.payload;
     },
     setLiveAI(state, action) {
-      state.liveAI = action.payload;
+      const severity = action.payload;
+      state.liveAI = mergeSeverity(state.alertSeverities[severity.emergencyId], severity);
     },
     setAlertSeverity(state, action) {
-      const { emergencyId, ...severity } = action.payload;
-      if (emergencyId) state.alertSeverities[emergencyId] = severity;
+      const severity = action.payload;
+      if (severity.emergencyId) state.alertSeverities[severity.emergencyId] =
+        mergeSeverity(state.alertSeverities[severity.emergencyId], severity);
     },
     setActiveMission(state, action) {
       state.activeMission = action.payload;
+      const mission = action.payload;
+      if (mission?.severity) {
+        const effective = mergeSeverity(state.alertSeverities[mission.emergencyId], mission);
+        state.alertSeverities[mission.emergencyId] = effective;
+        state.liveAI = effective;
+      }
     },
     clearMission(state, action) {
       const emergencyId = action.payload;
