@@ -23,6 +23,8 @@ test("active danger takes a floor across English, Hindi, Hinglish and imperfect 
     ["अभी एक आदमी मेरा पीछा कर रहा है।", "high"],
     ["Help, ek aadmi follow kar raha hai aur store ke bahar wait kar raha hai.", "high"],
     ["Trapped in smoke and the stairs are blocked.", "critical"],
+    ["The diver waved earlier. She has not come up from under the water.", "critical"],
+    ["Last night's call was resolved. Two swimmers haven't resurfaced after going under.", "critical"],
   ];
   for (const [text, floor] of cases) {
     assert.deepEqual(evaluateEmergencySafety(text), { floor, contextOnly: false }, text);
@@ -33,6 +35,7 @@ test("negated, historical, fictional and drill mentions do not set a floor", () 
   const cases = [
     "Nobody is following me. Everything is fine.",
     "She was unconscious yesterday. She's recovered.",
+    "Last week she had not come up from under the water for several seconds.",
     "What if someone isn't breathing?",
     "In the movie he was pointing a gun at me.",
     "This is a drill. A participant is not breathing.",

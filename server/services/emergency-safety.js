@@ -1,7 +1,7 @@
 const SEVERITY_LEVELS = ["low", "medium", "high", "critical"];
 
 const critical = [
-  /\b(?:hasn'?t (?:come|came) (?:back )?up from under (?:the )?water|(?:one side of .{0,20}face|face.{0,20}(?:drooped|drooping)).{0,40}(?:one side|suddenly|slurred)|(?:wall|roof) has fallen on (?:my|a|the|someone))\b/u,
+  /\b(?:(?:has not|have not|hasn'?t|haven'?t) (?:(?:come|came) (?:back )?up from under (?:the )?water|resurfaced after going under)|(?:one side of .{0,20}face|face.{0,20}(?:drooped|drooping)).{0,40}(?:one side|suddenly|slurred)|(?:wall|roof) has fallen on (?:my|a|the|someone))\b/u,
   /(?:साँस|सांस)\s*(?:भी\s*)?(?:नहीं|नही)\s*(?:आ|ले)|गले\s+में.{0,28}(?:फँस|फंस|अटक)|(?:होस|होश)\s*खो|कई गोलियाँ खा ली|गाड़ी के नीचे दब|अभी.{0,10}गर्दन दब|चेहरे का एक हिस्सा लटक|पानी में.{0,35}सतह पर नहीं दिख/u,
   /\b(?:pool ke neeche.{0,35}movement nahi|face ek side gir gaya|driver steering mein phansa|bahut saari medicines le li)\b/u,
   /\b(?:(?:can(?:not|'?t)|unable to|couldn'?t)\s+(?:get (?:any )?air|breathe)|(?:not|isn'?t|aren'?t|stopped)\s+breathing|no pulse|throat (?:is )?closing|(?:is|am) choking|choking on|unconscious|won'?t wake up|(?:collapsed|collapsed and) (?:and )?(?:isn'?t responding|won'?t wake))\b/u,
