@@ -55,3 +55,51 @@ test("only the authenticated worker receives bounded inference requests", async 
   worker.disconnect();
   assert.equal(await classifyTranscript("Test", relay), null);
 });
+
+test("staging probe validates the deployed severity head and contextual safety", async (t) => {
+  const expected = "c".repeat(64);
+  const vars = {
+    SAFECIRCLE_STAGING: "true",
+    SEVERITY_SAFETY_FLOOR: "true",
+    NLP_STAGING_HEAD_SHA256: expected,
+    NLP_MODE: "relay",
+    NLP_RELAY_SECRET: "a".repeat(64),
+  };
+  const previous = Object.fromEntries(Object.keys(vars).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, vars);
+  const http = createServer();
+  const io = new Server(http);
+  const relay = configureNlpRelay(io);
+  let worker;
+  t.after(async () => {
+    worker?.disconnect();
+    await io.close();
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  http.listen(0, "127.0.0.1");
+  await once(http, "listening");
+  worker = connect("http://127.0.0.1:" + http.address().port + "/nlp-worker", {
+    auth: { token: vars.NLP_RELAY_SECRET }, transports: ["websocket"], reconnection: false,
+  });
+  const output = {
+    model: "minilm-context-v2", model_revision: expected, severity: "low", severity_score: 0.16,
+  };
+  let prediction = { ...output, model_revision: "d".repeat(64) };
+  worker.on("nlp-infer", (_text, reply) => reply(prediction));
+  await once(worker, "connect");
+  assert.equal(await classifyTranscript("Synthetic benign text", relay), null);
+  prediction = output;
+  assert.deepEqual(await classifyTranscript("Synthetic benign text", relay), output);
+  assert.deepEqual(await worker.timeout(3000).emitWithAck("nlp-probe"), {
+    prediction: output,
+    safetyFloorEnabled: true,
+    acuteFloor: "critical",
+    historicalOnly: true,
+    obstructionFloor: "high",
+  });
+  process.env.SAFECIRCLE_STAGING = "false";
+  assert.equal(await classifyTranscript("Synthetic benign text", relay), null);
+});

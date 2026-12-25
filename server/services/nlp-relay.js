@@ -1,4 +1,6 @@
 const { timingSafeEqual } = require("node:crypto");
+const { classifyTranscript, stagingHeadRevision } = require("./nlp-client");
+const { evaluateEmergencySafety } = require("./emergency-safety");
 
 const namespace = "/nlp-worker";
 const sample = "I am safe now. My friend is on the way.";
@@ -45,7 +47,22 @@ function configureNlpRelay(io) {
     socket.on("nlp-probe", async (reply) => {
       if (typeof reply !== "function" || worker !== socket || Date.now() < nextProbe) return;
       nextProbe = Date.now() + 5000;
-      reply(await infer(sample));
+      if (!stagingHeadRevision()) return reply(await infer(sample));
+      const prediction = await classifyTranscript(sample, infer);
+      const acute = evaluateEmergencySafety(
+        "The crane was idle earlier. Its arm fell onto a driver, who is trapped and no longer responding.",
+      );
+      const historical = evaluateEmergencySafety("He was trapped and not responding last night. He is safe now.");
+      const obstruction = evaluateEmergencySafety(
+        "Jo coworker pehle corner kar raha tha ab meri car ko parking se exit nahi karne de raha.",
+      );
+      reply({
+        prediction,
+        safetyFloorEnabled: process.env.SEVERITY_SAFETY_FLOOR === "true",
+        acuteFloor: acute.floor,
+        historicalOnly: historical.contextOnly,
+        obstructionFloor: obstruction.floor,
+      });
     });
   });
 

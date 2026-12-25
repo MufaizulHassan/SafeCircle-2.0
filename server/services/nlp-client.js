@@ -1,3 +1,11 @@
+const MINILM_STAGING_MODEL = "minilm-context-v2";
+
+function stagingHeadRevision() {
+  const revision = process.env.NLP_STAGING_HEAD_SHA256;
+  return process.env.SAFECIRCLE_STAGING === "true" && process.env.NLP_MODE === "relay" &&
+    /^[a-f0-9]{64}$/.test(revision || "") ? revision : null;
+}
+
 function configuredEndpoint() {
   if (process.env.NLP_ENABLED === "false") return null;
   const local = process.env.RENDER !== "true";
@@ -42,8 +50,19 @@ async function classifyTranscript(text, relay) {
   if (process.env.NLP_ENABLED === "false") return null;
   const result = process.env.NLP_MODE === "relay" ? await relay?.(text) : await classifyHttp(text);
   if (!["low", "medium", "high", "critical"].includes(result?.severity) ||
-      !["sadness", "anger", "love", "surprise", "fear", "joy"].includes(result.emotion) ||
-      ![result.intensity, result.severity_score].every((number) => Number.isFinite(number) && number >= 0 && number <= 1)) {
+      !Number.isFinite(result.severity_score) || result.severity_score < 0 || result.severity_score > 1) {
+    return null;
+  }
+
+  const expectedRevision = stagingHeadRevision();
+  if (expectedRevision) {
+    if (result.model !== MINILM_STAGING_MODEL || result.model_revision !== expectedRevision) return null;
+    const { severity, severity_score, model, model_revision } = result;
+    return { severity, severity_score, model, model_revision };
+  }
+
+  if (!["sadness", "anger", "love", "surprise", "fear", "joy"].includes(result.emotion) ||
+      !Number.isFinite(result.intensity) || result.intensity < 0 || result.intensity > 1) {
     return null;
   }
   const { emotion, severity, intensity, severity_score } = result;
@@ -56,4 +75,4 @@ async function classifyTranscript(text, relay) {
   };
 }
 
-module.exports = { classifyTranscript };
+module.exports = { classifyTranscript, stagingHeadRevision };
