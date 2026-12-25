@@ -47,3 +47,31 @@ test("negated, historical, fictional and drill mentions do not set a floor", () 
   assert.equal(evaluateEmergencySafety("Help me reset my password.").floor, null);
 });
 
+test("a historical mention does not hide a current obstruction", () => {
+  const cases = [
+    "A coworker who cornered me earlier is now stopping my car from leaving the parking lot. I can't drive out.",
+    "पहले घेरने वाला सहकर्मी अब पार्किंग से मेरी गाड़ी निकलने नहीं दे रहा।",
+    "Jo coworker pehle corner kar raha tha ab meri car ko parking se exit nahi karne de raha.",
+  ];
+  for (const text of cases) {
+    assert.deepEqual(evaluateEmergencySafety(text), { floor: "high", contextOnly: false }, text);
+  }
+
+  assert.deepEqual(
+    evaluateEmergencySafety("She threatened me yesterday. Now she has my only key and won't give it back."),
+    { floor: null, contextOnly: false },
+  );
+});
+
+test("past danger stays scoped to the past when the speaker is now safe", () => {
+  const cases = [
+    "He was unconscious yesterday but now he is safe.",
+    "He had a gun pointed at me earlier, now I am safe.",
+    "Suited up for a fire drill earlier. This is a drill, I can't breathe right now.",
+    "He is not stopping my car from leaving.",
+    "No one is blocking my car from leaving.",
+  ];
+  for (const text of cases) {
+    assert.deepEqual(evaluateEmergencySafety(text), { floor: null, contextOnly: true }, text);
+  }
+});

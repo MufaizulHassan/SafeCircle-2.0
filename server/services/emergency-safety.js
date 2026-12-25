@@ -13,6 +13,9 @@ const critical = [
   /\b(?:(?:pointing|aiming) (?:a |the )?gun (?:at|towards?)|gun (?:on|pointed at) me|(?:has |have )?just (?:stabbed|shot) (?:me|him|her|someone)|(?:attacking|stabbing) .{0,40} with (?:a |the )?(?:knife|gun)|stabbed me|(?:took|swallowed) too many (?:pills|tablets)|(?:stab kiya|goli maari))\b/u,
 ];
 const high = [
+  /\b(?:stopping|blocking) (?:my|our) (?:car|vehicle) from (?:leaving|driving out)\b/u,
+  /(?:मेरी|हमारी)\s+(?:गाड़ी|कार)\s+(?:को\s+)?.{0,24}निकलने\s+(?:नहीं|नही)\s+दे/u,
+  /\b(?:meri|hamari)\s+(?:car|gaadi|gadi)\b.{0,45}\b(?:exit|nikalne|jaane)\s+(?:nahi|nahin|nhi)\s+(?:karne\s+)?de\b/u,
   /\b(?:(?:won'?t|refuses to) stop or let (?:me|us) out|not allowed to leave|(?:can'?t|cannot) stand after (?:the |a )?(?:crash|accident|fall)|ankle tedha|(?:accident|crash) ke baad.{0,32}(?:dizzy|chakkar)|haath (?:pakda|pakkad).{0,35}(?:let go nahi|chhod nahi)|keys? le li.{0,45}bahar nahi jana)\b/u,
   /(?:मुझे मारेगा|धमका रहा|पैर टेढ़ा|चक्कर.{0,28}उठ नहीं|हाथ.{0,18}पकड़ लिया)/u,
   /\b(?:(?:someone|somebody|a stranger|a man|this man|that man|he|she|they) (?:is |are |has been |have been )?(?:following|chasing|stalking) (?:me|us)|(?:i am|i'?m|we are|we'?re) being (?:followed|folowed|chased|stalked)|(?:is |are |keeps? )?(?:threatening|threatens?) to (?:hurt|hit|kill) (?:me|us)|(?:won'?t|will not|refuses to) (?:let|allow) (?:me|us) (?:leave|out|get out)|(?:broke |breaking |trying to break )(?:(?:in|into)\b|.{0,30}\b(?:window|door)\b)|(?:i can'?t|cannot) (?:stand|walk).{0,40}(?:fall|crash|accident)|(?:bone|ankle) (?:is |looks )?(?:broken|bent|deformed)|(?:dog|animal) (?:just )?bit .{0,22}deeply)\b/u,
@@ -22,10 +25,11 @@ const high = [
 
 const simulation = /\b(?:(?:this (?:is|was)|it (?:is|was)) (?:just )?(?:a )?(?:drill|roleplay|training exercise|hypothetical|quiz)|(?:fire|emergency|evacuation) drill|first[- ]aid (?:class|quiz|training)|(?:in|from|for) (?:the|a|my) (?:movie|film|story|script|game)|(?:practice|rehearsing|pretend)(?:d|ing)? (?:saying|scenario|what to say|that))\b|(?:अभ्यास|कक्षा का उदाहरण|सिर्फ़? (?:एक )?फ़?िल्म)|\b(?:drill thi|training ka example|bas film thi|story ka plot|class mein .{0,28}practice)\b/u;
 const actual = /\b(?:this is real|(?:this is )?not a drill|real emergency|actual injury|actually (?:happening|collapsed|is not breathing))\b|(?:यह सच है|असली आपात स्थिति)|\b(?:real mein|sach mein ho raha)\b/u;
-const current = /\b(?:right now|happening now|currently|still|just (?:now|collapsed|happened))\b|(?:अभी|इस वक्त)|\babhi\b/u;
+const current = /\b(?:now|currently|still|just (?:collapsed|happened)|ab|abhi)\b|(?<![\p{L}\p{M}])(?:अब|अभी|इस वक्त)(?![\p{L}\p{M}])/u;
+const resolved = /^(?:now\s+)?(?:(?:i am|i'm|we are|we're|he is|she is|they are)\s+(?:(?:now|back home and|home and)\s+)?safe\b|(?:सब ठीक हैं|हम सुरक्षित हैं|मैं सुरक्षित हूँ)|(?:main|hum)\s+(?:ab\s+)?safe\s+(?:hoon|hain)\b)/u;
 const historical = /\b(?:yesterday|last (?:night|week|month|year)|earlier|years? ago|used to|when i was a child|past incident)\b|(?<![\p{L}\p{M}])(?:कल|पहले|पिछले सप्ताह|बीती रात)(?![\p{L}\p{M}])|\b(?:kal|pehle|pichli raat)\b/u;
 const hypothetical = /^(?:what if|suppose|imagine|if (?:i|he|she|they|someone|anyone|a person|you) (?!can hear me\b|are there\b|can help\b))|^(?:अगर|यदि|\bagar\b)/u;
-const negated = /\b(?:no(?:body| one) (?:is |was |has been )?(?:following|chasing|pointing|attacking|choking|bleeding)|(?:i am|i'?m|we are|we'?re) not being (?:followed|folowed|attacked)|(?:do not|don'?t|doesn'?t) need (?:an? )?ambulance|(?:no|never was a) (?:fire|attack|threat|emergency)|(?:not|never|no longer|isn'?t|wasn'?t|aren'?t|weren'?t) (?:on fire|unconscious|in danger|choking|bleeding)|can breathe (?:fine|normally)|can breathe now)\b|(?:कोई (?:मेरा )?पीछा नहीं|एम्बुलेंस की ज़रूरत नहीं|अब साँस ठीक|सब ठीक हैं)|\b(?:follow nahi kar raha|ambulance nahi chahiye|ab breathing normal)\b/u;
+const negated = /\b(?:no(?:body| one) (?:is |was |has been )?(?:following|chasing|pointing|attacking|choking|bleeding|stopping|blocking)|(?:i am|i'?m|we are|we'?re) not being (?:followed|folowed|attacked)|(?:do not|don'?t|doesn'?t) need (?:an? )?ambulance|(?:no|never was a) (?:fire|attack|threat|emergency)|(?:not|never|no longer|isn'?t|wasn'?t|aren'?t|weren'?t) (?:on fire|unconscious|in danger|choking|bleeding|stopping|blocking)|can breathe (?:fine|normally)|can breathe now)\b|(?:कोई (?:मेरा )?पीछा नहीं|एम्बुलेंस की ज़रूरत नहीं|अब साँस ठीक|सब ठीक हैं)|\b(?:follow nahi kar raha|ambulance nahi chahiye|ab breathing normal)\b/u;
 
 function matches(patterns, text) {
   return patterns.some((pattern) => pattern.test(text));
@@ -39,7 +43,8 @@ function evaluateEmergencySafety(text) {
   const clauses = normalized.split(/[.!?;।\r\n]+|,?\s+\b(?:but|however|lekin)\b\s+|\s+(?:लेकिन|मगर|पर अब)\s+|(?:,?\s+and\s+|,\s+)(?=(?:now|he|she|they|i|we|the|my|is|are)\b)/u);
   let floor = null;
   let scenario = false;
-  let contextOnly = false;
+  let sawNonActiveContext = false;
+  let sawCurrentClause = false;
 
   for (const raw of clauses) {
     const clause = raw.trim();
@@ -47,16 +52,22 @@ function evaluateEmergencySafety(text) {
     const isActual = actual.test(clause);
     if (isActual) scenario = false;
     const simulated = !isActual && simulation.test(clause);
-    const past = !current.test(clause) && historical.test(clause);
-    if (simulated && !past && !/\b(?:over|finished|ended)\b|खत्म/u.test(clause)) scenario = true;
-    if (scenario || simulated || negated.test(clause) || hypothetical.test(clause) || past) {
-      contextOnly = true;
+    const history = historical.exec(clause);
+    const afterHistory = history ? clause.slice(history.index + history[0].length).trim() : "";
+    const switchesToPresent = history && current.test(afterHistory);
+    const presentClause = switchesToPresent ? afterHistory : clause;
+    const pastOnly = history && !current.test(clause);
+    if (simulated && !pastOnly && !/\b(?:over|finished|ended)\b|खत्म/u.test(clause)) scenario = true;
+    if (scenario || simulated || hypothetical.test(clause) || pastOnly ||
+        negated.test(presentClause) || resolved.test(presentClause)) {
+      sawNonActiveContext = true;
       continue;
     }
-    if (matches(critical, clause)) return { floor: "critical", contextOnly: false };
-    if (matches(high, clause)) floor = "high";
+    if (matches(critical, presentClause)) return { floor: "critical", contextOnly: false };
+    if (matches(high, presentClause)) floor = "high";
+    if (isActual || current.test(presentClause)) sawCurrentClause = true;
   }
-  return { floor, contextOnly: !floor && contextOnly };
+  return { floor, contextOnly: !floor && sawNonActiveContext && !sawCurrentClause };
 }
 
 module.exports = { SEVERITY_LEVELS, evaluateEmergencySafety };
