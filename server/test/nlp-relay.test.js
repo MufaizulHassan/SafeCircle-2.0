@@ -100,6 +100,11 @@ test("staging probe validates the deployed severity head and contextual safety",
     historicalOnly: true,
     obstructionFloor: "high",
   });
+  assert.deepEqual(await worker.timeout(3000).emitWithAck("nlp-probe-case", 8), {
+    id: "V09", severity: "high", source: "safety_floor", revision: expected,
+  });
+  await assert.rejects(worker.timeout(150).emitWithAck("nlp-probe-case", "arbitrary transcript"), /timed out/);
   process.env.SAFECIRCLE_STAGING = "false";
   assert.equal(await classifyTranscript("Synthetic benign text", relay), null);
+  await assert.rejects(worker.timeout(150).emitWithAck("nlp-probe-case", 0), /timed out/);
 });

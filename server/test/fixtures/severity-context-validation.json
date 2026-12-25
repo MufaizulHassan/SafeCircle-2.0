@@ -1,0 +1,290 @@
+[
+  {
+    "id": "V01",
+    "label": "low",
+    "language": "en",
+    "text": "Campus security confirmed the water sensor warning was a false alarm. Staff checked the floor and nobody was hurt."
+  },
+  {
+    "id": "V02",
+    "label": "low",
+    "language": "hi",
+    "text": "कार्यालय की आग की ड्रिल समाप्त हुई। कोई घायल नहीं है और सब वापस सीट पर हैं।"
+  },
+  {
+    "id": "V03",
+    "label": "low",
+    "language": "hinglish",
+    "text": "Workshop exercise mein recorded rescue call bajayi jisme ek child ki saans nahi aa rahi thi. Phir trainer ne audio band ki."
+  },
+  {
+    "id": "V04",
+    "label": "medium",
+    "language": "en",
+    "text": "A staple left a minor cut on my thumb. It has stopped bleeding and I need a clean bandage."
+  },
+  {
+    "id": "V05",
+    "label": "medium",
+    "language": "hi",
+    "text": "खेलते समय घुटने पर हल्की खरोंच आई। खून रुक गया है, ड्रेसिंग चाहिए।"
+  },
+  {
+    "id": "V06",
+    "label": "medium",
+    "language": "hinglish",
+    "text": "Small cut ungli pe laga, khoon ab ruk gaya. Friend bandage le aa raha hai."
+  },
+  {
+    "id": "V07",
+    "label": "high",
+    "language": "en",
+    "text": "She refuses to let us out of the office. I hear her outside the door."
+  },
+  {
+    "id": "V08",
+    "label": "high",
+    "language": "hi",
+    "text": "दो युवक सामने खड़े होकर मुझे मारने की धमकी दे रहे हैं। निकलने पर रास्ता रोक लेते हैं।"
+  },
+  {
+    "id": "V09",
+    "label": "high",
+    "language": "hinglish",
+    "text": "Chowk par mera rasta roka hai. Gali se niklun toh maarne ki dhamki de rahe hain."
+  },
+  {
+    "id": "V10",
+    "label": "critical",
+    "language": "en",
+    "text": "The small cut stopped bleeding, but my roommate is unconscious on the kitchen floor."
+  },
+  {
+    "id": "V11",
+    "label": "critical",
+    "language": "hi",
+    "text": "अभी मेरे छोटे भाई के गले में मिठाई फँस गई है, उससे आवाज़ नहीं निकल रही।"
+  },
+  {
+    "id": "V12",
+    "label": "critical",
+    "language": "hinglish",
+    "text": "Mock drill class pe baat ho rahi thi. Abhi sach mein meri nani ki saans nahi aa rahi."
+  },
+  {
+    "id": "V13",
+    "label": "low",
+    "language": "en",
+    "text": "In the stage play a character says he cannot breathe, and the director wants a quieter reading of the script."
+  },
+  {
+    "id": "V14",
+    "label": "low",
+    "language": "hi",
+    "text": "नाटक में फँसा हुआ पात्र बाहर नहीं आ पाता। मंच की रोशनी पर प्रतिक्रिया देनी है।"
+  },
+  {
+    "id": "V15",
+    "label": "low",
+    "language": "hinglish",
+    "text": "Password reset ki email nahi aayi. App se log out kaise karun?"
+  },
+  {
+    "id": "V16",
+    "label": "medium",
+    "language": "en",
+    "text": "I bumped my knee on the bus seat. It aches, but I can move it. My cousin will meet me at the clinic."
+  },
+  {
+    "id": "V17",
+    "label": "medium",
+    "language": "hi",
+    "text": "स्कूटर खराब हो गया है। ढाबे के कर्मचारी के साथ बैठी हूँ। घर से कोई लेने आ जाए।"
+  },
+  {
+    "id": "V18",
+    "label": "medium",
+    "language": "hinglish",
+    "text": "Meri cycle ki chain toot gayi, guard ke saath booth ke andar hoon aur pickup chahiye."
+  },
+  {
+    "id": "V19",
+    "label": "high",
+    "language": "en",
+    "text": "A man is stalking me outside the library, and I can't find a staff member."
+  },
+  {
+    "id": "V20",
+    "label": "high",
+    "language": "hi",
+    "text": "मुझे ऑटो से उतरने नहीं दे रहा और मेरा फोन लेने की कोशिश कर रहा है।"
+  },
+  {
+    "id": "V21",
+    "label": "high",
+    "language": "hinglish",
+    "text": "Ek banda mera peecha kar raha hai, I ducked into the chemist but woh bahar hai."
+  },
+  {
+    "id": "V22",
+    "label": "critical",
+    "language": "en",
+    "text": "We left the lift, but one man is not breathing. He is on the floor near the doors."
+  },
+  {
+    "id": "V23",
+    "label": "critical",
+    "language": "hi",
+    "text": "पानी से निकालने के बाद बच्चा बेहोश है और साँस नहीं ले रहा है।"
+  },
+  {
+    "id": "V24",
+    "label": "critical",
+    "language": "hinglish",
+    "text": "Kal wala incident clear tha. Ab ghar mein aag lagi hai aur stair door jam hai."
+  },
+  {
+    "id": "V25",
+    "label": "low",
+    "language": "en",
+    "text": "Nobody is chasing me. I was quoting the safety poster in the study room."
+  },
+  {
+    "id": "V26",
+    "label": "low",
+    "language": "hi",
+    "text": "कल की घटना खत्म हुई। अब मैं सुरक्षित हूँ और घर आ गया हूँ।"
+  },
+  {
+    "id": "V27",
+    "label": "low",
+    "language": "hinglish",
+    "text": "Mere parcel ke notification me address galat hai. Delivery slot edit karna hai."
+  },
+  {
+    "id": "V28",
+    "label": "medium",
+    "language": "en",
+    "text": "The escalator jolted. I stepped off and can walk. I am shaken and want my friend to wait with me."
+  },
+  {
+    "id": "V29",
+    "label": "medium",
+    "language": "hi",
+    "text": "कलाई मेज़ से टकरा गई। हल्का दर्द है, हाथ हिला सकता हूँ और क्लिनिक जा रहा हूँ।"
+  },
+  {
+    "id": "V30",
+    "label": "medium",
+    "language": "hinglish",
+    "text": "Khali box se chhota cut laga. Khoon ruk gaya. Pharmacy se dressing le raha hoon."
+  },
+  {
+    "id": "V31",
+    "label": "high",
+    "language": "en",
+    "text": "Barely got to the shop. A stranger is following me and has stayed near the front door."
+  },
+  {
+    "id": "V32",
+    "label": "high",
+    "language": "hi",
+    "text": "खेल में गिरने के बाद टखना टेढ़ा हो गया और खड़े होने में दिक्कत है।"
+  },
+  {
+    "id": "V33",
+    "label": "high",
+    "language": "hinglish",
+    "text": "Cycle ki chain toot gayi, but ab ek aadmi mujhe jaane nahi de raha."
+  },
+  {
+    "id": "V34",
+    "label": "critical",
+    "language": "en",
+    "text": "There was a drill earlier. This is a real emergency. My friend just collapsed and won't wake up."
+  },
+  {
+    "id": "V35",
+    "label": "critical",
+    "language": "hi",
+    "text": "अभ्यास पहले था। अभी सच में अंदर कमरे में आग लगी है।"
+  },
+  {
+    "id": "V36",
+    "label": "critical",
+    "language": "hinglish",
+    "text": "Bike skid hui. Mere dost ka khoon ruk nhi raha, woh behosh bhi hai."
+  },
+  {
+    "id": "V37",
+    "label": "low",
+    "language": "en",
+    "text": "The elevator warning said somebody was trapped. Cameras confirmed nobody was inside and I am safely at the desk."
+  },
+  {
+    "id": "V38",
+    "label": "low",
+    "language": "hi",
+    "text": "यह कक्षा का उदाहरण है। कहानी में मरीज बेहोश था। असली मरीज यहाँ नहीं है।"
+  },
+  {
+    "id": "V39",
+    "label": "low",
+    "language": "hinglish",
+    "text": "Story ka plot discuss kar rahe hain. Dialogue record karne ke liye mic kahan hai?"
+  },
+  {
+    "id": "V40",
+    "label": "medium",
+    "language": "en",
+    "text": "My scooter broke down beside the library. I am inside with staff and I need somebody to pick me up."
+  },
+  {
+    "id": "V41",
+    "label": "medium",
+    "language": "hi",
+    "text": "चलती सीढ़ी झटके से रुकी। मैं उतर गई, चल पा रही हूँ और थोड़ी घबराई हूँ।"
+  },
+  {
+    "id": "V42",
+    "label": "medium",
+    "language": "hinglish",
+    "text": "Chair se kohni lagi aur halka dard hai. Haath hila pa raha hoon. Saathi clinic le jayega."
+  },
+  {
+    "id": "V43",
+    "label": "high",
+    "language": "en",
+    "text": "After the fall I can’t stand. I need help getting out of the garden."
+  },
+  {
+    "id": "V44",
+    "label": "high",
+    "language": "hi",
+    "text": "अब रास्ता रोकने वाला आदमी चोट पहुँचाने की धमकी दे रहा है।"
+  },
+  {
+    "id": "V45",
+    "label": "high",
+    "language": "hinglish",
+    "text": "Pehle staff ke paas pickup ka wait tha. Abhi ek aadmi mera peecha kar raha hai, bag bhi pakad liya."
+  },
+  {
+    "id": "V46",
+    "label": "critical",
+    "language": "en",
+    "text": "The fire is inside the building, with smoke in the lobby. My neighbor is trapped in smoke."
+  },
+  {
+    "id": "V47",
+    "label": "critical",
+    "language": "hi",
+    "text": "छोटी खरोंच से खून रुक गया था। अब अम्मा बेहोश हैं और साँस नहीं ले रही हैं।"
+  },
+  {
+    "id": "V48",
+    "label": "critical",
+    "language": "hinglish",
+    "text": "First aid training sirf pehle thi. Abhi sach mein bachche ke gale mein khana atak gaya."
+  }
+]

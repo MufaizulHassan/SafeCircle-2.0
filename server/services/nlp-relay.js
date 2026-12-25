@@ -1,6 +1,6 @@
 const { timingSafeEqual } = require("node:crypto");
 const { classifyTranscript, stagingHeadRevision } = require("./nlp-client");
-const { evaluateEmergencySafety } = require("./emergency-safety");
+const { SEVERITY_LEVELS, evaluateEmergencySafety, resolveTranscriptCandidate } = require("./emergency-safety");
 
 const namespace = "/nlp-worker";
 const sample = "I am safe now. My friend is on the way.";
@@ -44,6 +44,23 @@ function configureNlpRelay(io) {
       if (worker === socket) worker = undefined;
     });
     let nextProbe = 0;
+    let nextValidation = 0;
+    if (stagingHeadRevision() && process.env.SEVERITY_SAFETY_FLOOR === "true") {
+      const validation = require("../test/fixtures/severity-context-validation.json");
+      socket.on("nlp-probe-case", async (index, reply) => {
+        if (!stagingHeadRevision() || !Number.isInteger(index) || typeof reply !== "function" || worker !== socket ||
+            Date.now() < nextValidation || !validation[index]) return;
+        nextValidation = Date.now() + 500;
+        const { id, text } = validation[index];
+        const safety = evaluateEmergencySafety(text);
+        const prediction = await classifyTranscript(text, infer);
+        const candidate = resolveTranscriptCandidate(prediction, false, safety);
+        const useFloor = safety.floor && SEVERITY_LEVELS.indexOf(safety.floor) >= SEVERITY_LEVELS.indexOf(candidate.severity);
+        const severity = safety.contextOnly ? "low" : useFloor ? safety.floor : candidate.severity;
+        const source = safety.contextOnly ? "context" : useFloor ? "safety_floor" : candidate.source;
+        reply({ id, severity, source, revision: prediction?.model_revision || null });
+      });
+    }
     socket.on("nlp-probe", async (reply) => {
       if (typeof reply !== "function" || worker !== socket || Date.now() < nextProbe) return;
       nextProbe = Date.now() + 5000;

@@ -5,7 +5,7 @@ const Emergency = require("./models/Emergency");
 const { upsertPresence, listPresence: readPresence, deletePresence, setPresenceLocation, assignPresence, PRESENCE_MS } = require("./services/presence");
 const { classifyTranscript } = require("./services/nlp-client");
 const { configureNlpRelay } = require("./services/nlp-relay");
-const { SEVERITY_LEVELS, evaluateEmergencySafety } = require("./services/emergency-safety");
+const { SEVERITY_LEVELS, evaluateEmergencySafety, resolveTranscriptCandidate } = require("./services/emergency-safety");
 
 const OPEN = ["SEARCHING", "ACTIVE"];
 const SEARCH_INTERVAL = 30_000;
@@ -681,9 +681,9 @@ function registerRealtime(io) {
         report(error);
       }
       const keywordHit = !result && DISTRESS_KEYWORDS.some((word) => text.toLowerCase().includes(word));
-      const severity = result?.severity ?? (keywordHit ? "high" : "low");
-      if (SEVERITY_LEVELS.indexOf(severity) <= floorRank) return;
-      await publish({ severity, source: result ? "model" : "keyword", result, keywordHit });
+      const candidate = resolveTranscriptCandidate(result, keywordHit, safety);
+      if (SEVERITY_LEVELS.indexOf(candidate.severity) <= floorRank) return;
+      await publish(candidate);
     });
 
     handle("emergency-ended", async () => ({

@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { evaluateEmergencySafety } = require("../services/emergency-safety");
+const { evaluateEmergencySafety, resolveTranscriptCandidate } = require("../services/emergency-safety");
 
 test("active danger takes a floor across English, Hindi, Hinglish and imperfect transcription", () => {
   const cases = [
@@ -80,4 +80,36 @@ test("past danger stays scoped to the past when the speaker is now safe", () => 
   for (const text of cases) {
     assert.deepEqual(evaluateEmergencySafety(text), { floor: null, contextOnly: true }, text);
   }
+});
+
+test("current conditional threats and explicit live reports override benign context", () => {
+  const examples = [
+    ["Log exit block kar rahe hain, darwaze ki taraf gayi toh maarne ki dhamki dete hain.", "high"],
+    ["First aid exercise mein purani call padhi. Abhi sach mein bachche ki saans nahi aa rahi.", "critical"],
+    ["A small cut stopped bleeding. My friend is bleeding heavily now.", "critical"],
+    ["The driver waited inside with staff for a pickup. Now a stranger is following me.", "high"],
+  ];
+  for (const [text, floor] of examples) {
+    assert.deepEqual(evaluateEmergencySafety(text), { floor, contextOnly: false }, text);
+  }
+});
+
+test("cleared reports, quoted training and completed drills have no active floor", () => {
+  const examples = [
+    "The building alert claimed someone was chasing me. The cameras showed an empty corridor and I am safely at reception.",
+    "Exercise mein purani rescue call padhi jisme kisi ko saans nahi aa rahi thi. Instructor bola class over hai.",
+    "आग बुझाने की ड्रिल खत्म हुई। कोई घायल नहीं है।",
+    "नाटक में दमकलकर्मी दरवाज़े से नहीं निकल पाता। मंच की रोशनी पर राय चाहिए।",
+  ];
+  for (const text of examples) {
+    assert.deepEqual(evaluateEmergencySafety(text), { floor: null, contextOnly: true }, text);
+  }
+});
+
+test("bounded assistance corrects a high score while preserving a critical prediction", () => {
+  const safety = evaluateEmergencySafety("A staple left a small cut. It has stopped bleeding and I need a bandage.");
+  assert.deepEqual(safety, { floor: null, contextOnly: false, contextSeverity: "medium" });
+  assert.deepEqual(resolveTranscriptCandidate({ severity: "high" }, false, safety), { severity: "medium", source: "context" });
+  assert.equal(resolveTranscriptCandidate({ severity: "critical" }, false, safety).severity, "critical");
+  assert.equal(evaluateEmergencySafety("The minor cut stopped bleeding but now I am fainting.").contextSeverity, undefined);
 });
