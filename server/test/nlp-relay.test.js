@@ -62,6 +62,7 @@ test("staging probe validates the deployed severity head and contextual safety",
     SAFECIRCLE_STAGING: "true",
     SEVERITY_SAFETY_FLOOR: "true",
     NLP_STAGING_HEAD_SHA256: expected,
+    NLP_SEVERITY_HEAD_SHA256: "",
     NLP_MODE: "relay",
     NLP_RELAY_SECRET: "a".repeat(64),
   };
@@ -106,5 +107,9 @@ test("staging probe validates the deployed severity head and contextual safety",
   await assert.rejects(worker.timeout(150).emitWithAck("nlp-probe-case", "arbitrary transcript"), /timed out/);
   process.env.SAFECIRCLE_STAGING = "false";
   assert.equal(await classifyTranscript("Synthetic benign text", relay), null);
+  process.env.NLP_SEVERITY_HEAD_SHA256 = expected;
+  assert.deepEqual(await classifyTranscript("Synthetic benign text", relay), output);
   await assert.rejects(worker.timeout(150).emitWithAck("nlp-probe-case", 0), /timed out/);
+  process.env.SEVERITY_SAFETY_FLOOR = "false";
+  assert.equal(await classifyTranscript("Synthetic benign text", relay), null);
 });

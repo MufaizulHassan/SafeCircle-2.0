@@ -1,9 +1,10 @@
-const MINILM_STAGING_MODEL = "minilm-context-v2";
+const MINILM_MODEL = "minilm-context-v2";
 
-function stagingHeadRevision() {
-  const revision = process.env.NLP_STAGING_HEAD_SHA256;
-  return process.env.SAFECIRCLE_STAGING === "true" && process.env.NLP_MODE === "relay" &&
-    /^[a-f0-9]{64}$/.test(revision || "") ? revision : null;
+function severityHeadRevision() {
+  const staging = process.env.SAFECIRCLE_STAGING === "true";
+  if (process.env.NLP_MODE !== "relay" || (!staging && process.env.SEVERITY_SAFETY_FLOOR !== "true")) return null;
+  const revision = staging ? process.env.NLP_STAGING_HEAD_SHA256 : process.env.NLP_SEVERITY_HEAD_SHA256;
+  return /^[a-f0-9]{64}$/.test(revision || "") ? revision : null;
 }
 
 function configuredEndpoint() {
@@ -54,9 +55,9 @@ async function classifyTranscript(text, relay) {
     return null;
   }
 
-  const expectedRevision = stagingHeadRevision();
+  const expectedRevision = severityHeadRevision();
   if (expectedRevision) {
-    if (result.model !== MINILM_STAGING_MODEL || result.model_revision !== expectedRevision) return null;
+    if (result.model !== MINILM_MODEL || result.model_revision !== expectedRevision) return null;
     const { severity, severity_score, model, model_revision } = result;
     return { severity, severity_score, model, model_revision };
   }
@@ -75,4 +76,4 @@ async function classifyTranscript(text, relay) {
   };
 }
 
-module.exports = { classifyTranscript, stagingHeadRevision };
+module.exports = { classifyTranscript, severityHeadRevision };

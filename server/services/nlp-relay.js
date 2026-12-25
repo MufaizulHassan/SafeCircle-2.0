@@ -1,5 +1,5 @@
 const { timingSafeEqual } = require("node:crypto");
-const { classifyTranscript, stagingHeadRevision } = require("./nlp-client");
+const { classifyTranscript, severityHeadRevision } = require("./nlp-client");
 const { SEVERITY_LEVELS, evaluateEmergencySafety, resolveTranscriptCandidate } = require("./emergency-safety");
 
 const namespace = "/nlp-worker";
@@ -45,10 +45,12 @@ function configureNlpRelay(io) {
     });
     let nextProbe = 0;
     let nextValidation = 0;
-    if (stagingHeadRevision() && process.env.SEVERITY_SAFETY_FLOOR === "true") {
+    const stagingValidation = () => process.env.SAFECIRCLE_STAGING === "true" &&
+      process.env.SEVERITY_SAFETY_FLOOR === "true" && severityHeadRevision();
+    if (stagingValidation()) {
       const validation = require("../test/fixtures/severity-context-validation.json");
       socket.on("nlp-probe-case", async (index, reply) => {
-        if (!stagingHeadRevision() || !Number.isInteger(index) || typeof reply !== "function" || worker !== socket ||
+        if (!stagingValidation() || !Number.isInteger(index) || typeof reply !== "function" || worker !== socket ||
             Date.now() < nextValidation || !validation[index]) return;
         nextValidation = Date.now() + 500;
         const { id, text } = validation[index];
@@ -64,7 +66,7 @@ function configureNlpRelay(io) {
     socket.on("nlp-probe", async (reply) => {
       if (typeof reply !== "function" || worker !== socket || Date.now() < nextProbe) return;
       nextProbe = Date.now() + 5000;
-      if (!stagingHeadRevision()) return reply(await infer(sample));
+      if (!severityHeadRevision()) return reply(await infer(sample));
       const prediction = await classifyTranscript(sample, infer);
       const acute = evaluateEmergencySafety(
         "The crane was idle earlier. Its arm fell onto a driver, who is trapped and no longer responding.",

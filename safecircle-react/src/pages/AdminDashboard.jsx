@@ -387,20 +387,24 @@ export default function AdminDashboard() {
                         </span>
                       </div>
                     </div>
-                    {sev && sev.emotion && (
+                    {(Number.isFinite(sev?.intensity) || sev?.keyword_triggered) && (
                       <div className="vd-alert-ai-strip">
-                        <span className="vd-ai-strip-emoji">{getEmotionIcon(sev.emotion)}</span>
-                        <span className="vd-ai-strip-text">{sev.emotion?.toUpperCase()}</span>
-                        <div className="vd-ai-strip-bar">
-                          <div
-                            className="vd-ai-strip-fill"
-                            style={{
-                              width: `${(sev.intensity * 100).toFixed(0)}%`,
-                              background: sevStyle?.color || "#fff",
-                            }}
-                          />
-                        </div>
-                        <span className="vd-ai-strip-pct">{(sev.intensity * 100).toFixed(0)}%</span>
+                        {Number.isFinite(sev.intensity) && (
+                          <>
+                            <span className="vd-ai-strip-emoji">{getEmotionIcon(sev.emotion)}</span>
+                            <span className="vd-ai-strip-text">{sev.emotion?.toUpperCase()}</span>
+                            <div className="vd-ai-strip-bar">
+                              <div
+                                className="vd-ai-strip-fill"
+                                style={{
+                                  width: `${(sev.intensity * 100).toFixed(0)}%`,
+                                  background: sevStyle?.color || "#fff",
+                                }}
+                              />
+                            </div>
+                            <span className="vd-ai-strip-pct">{(sev.intensity * 100).toFixed(0)}%</span>
+                          </>
+                        )}
                         {sev.keyword_triggered && (
                           <span className="vd-ai-strip-kw" title="Threat keyword detected">⚠️ KEYWORD</span>
                         )}
@@ -459,35 +463,41 @@ export default function AdminDashboard() {
           {liveAI ? (
             <div className="admin-ai-body">
               {/* Transcript */}
-              <div className="admin-ai-transcript">
-                <span className="admin-ai-mic">🎙️</span>
-                <span className="admin-ai-text">"{liveAI.text}"</span>
-              </div>
+              {liveAI.text && (
+                <div className="admin-ai-transcript">
+                  <span className="admin-ai-mic">🎙️</span>
+                  <span className="admin-ai-text">"{liveAI.text}"</span>
+                </div>
+              )}
 
               {/* Emotion + Intensity */}
-              <div className="admin-ai-emotion-row">
-                <div className="admin-ai-emotion-badge">
-                  <span className="admin-ai-emoji">{getEmotionIcon(liveAI.emotion)}</span>
-                  <div>
-                    <div className="admin-ai-emotion-label">{liveAI.emotion?.toUpperCase()}</div>
-                    <div className="admin-ai-intensity-text">
-                      {(liveAI.intensity * 100).toFixed(0)}% distress intensity
-                      {liveAI.keyword_triggered && (
-                        <span className="admin-ai-keyword-flag">⚠️ keyword detected</span>
-                      )}
+              {Number.isFinite(liveAI.intensity) ? (
+                <div className="admin-ai-emotion-row">
+                  <div className="admin-ai-emotion-badge">
+                    <span className="admin-ai-emoji">{getEmotionIcon(liveAI.emotion)}</span>
+                    <div>
+                      <div className="admin-ai-emotion-label">{liveAI.emotion?.toUpperCase()}</div>
+                      <div className="admin-ai-intensity-text">
+                        {(liveAI.intensity * 100).toFixed(0)}% distress intensity
+                        {liveAI.keyword_triggered && (
+                          <span className="admin-ai-keyword-flag">⚠️ keyword detected</span>
+                        )}
+                      </div>
                     </div>
                   </div>
+                  <div className="admin-ai-bar-track">
+                    <div
+                      className="admin-ai-bar-fill"
+                      style={{
+                        width: `${(liveAI.intensity * 100).toFixed(0)}%`,
+                        background: SEVERITY_COLORS[liveAI.severity]?.color || "#fff",
+                      }}
+                    />
+                  </div>
                 </div>
-                <div className="admin-ai-bar-track">
-                  <div
-                    className="admin-ai-bar-fill"
-                    style={{
-                      width: `${(liveAI.intensity * 100).toFixed(0)}%`,
-                      background: SEVERITY_COLORS[liveAI.severity]?.color || "#fff",
-                    }}
-                  />
-                </div>
-              </div>
+              ) : liveAI.keyword_triggered && (
+                <span className="admin-ai-keyword-flag">⚠️ keyword detected</span>
+              )}
 
               {/* Severity */}
               <div
@@ -504,6 +514,9 @@ export default function AdminDashboard() {
                 {liveAI.severity === "medium" && "🟡 "}
                 {liveAI.severity === "low" && "🟢 "}
                 {severityLabel(liveAI)}: {liveAI.severity?.toUpperCase()}
+                {Number.isFinite(liveAI.severity_score) && (
+                  <span aria-label="Model severity score">{Math.round(liveAI.severity_score * 100)}/100</span>
+                )}
               </div>
             </div>
           ) : (

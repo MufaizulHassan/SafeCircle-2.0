@@ -530,34 +530,40 @@ export default function VolunteerDashboard() {
           </div>
 
           <div className="admin-ai-body">
-            <div className="admin-ai-transcript">
-              <span className="admin-ai-mic">🎙️</span>
-              <span className="admin-ai-text">"{liveAI.text}"</span>
-            </div>
+            {liveAI.text && (
+              <div className="admin-ai-transcript">
+                <span className="admin-ai-mic">🎙️</span>
+                <span className="admin-ai-text">"{liveAI.text}"</span>
+              </div>
+            )}
 
-            <div className="admin-ai-emotion-row">
-              <div className="admin-ai-emotion-badge">
-                <span className="admin-ai-emoji">{getEmotionIcon(liveAI.emotion)}</span>
-                <div>
-                  <div className="admin-ai-emotion-label">{liveAI.emotion?.toUpperCase()}</div>
-                  <div className="admin-ai-intensity-text">
-                    {(liveAI.intensity * 100).toFixed(0)}% intensity
-                    {liveAI.keyword_triggered && (
-                      <span className="admin-ai-keyword-flag">⚠️ keyword detected</span>
-                    )}
+            {Number.isFinite(liveAI.intensity) ? (
+              <div className="admin-ai-emotion-row">
+                <div className="admin-ai-emotion-badge">
+                  <span className="admin-ai-emoji">{getEmotionIcon(liveAI.emotion)}</span>
+                  <div>
+                    <div className="admin-ai-emotion-label">{liveAI.emotion?.toUpperCase()}</div>
+                    <div className="admin-ai-intensity-text">
+                      {(liveAI.intensity * 100).toFixed(0)}% intensity
+                      {liveAI.keyword_triggered && (
+                        <span className="admin-ai-keyword-flag">⚠️ keyword detected</span>
+                      )}
+                    </div>
                   </div>
                 </div>
+                <div className="admin-ai-bar-track">
+                  <div
+                    className="admin-ai-bar-fill"
+                    style={{
+                      width: `${(liveAI.intensity * 100).toFixed(0)}%`,
+                      background: SEVERITY_COLORS[liveAI.severity]?.color || "#fff",
+                    }}
+                  />
+                </div>
               </div>
-              <div className="admin-ai-bar-track">
-                <div
-                  className="admin-ai-bar-fill"
-                  style={{
-                    width: `${(liveAI.intensity * 100).toFixed(0)}%`,
-                    background: SEVERITY_COLORS[liveAI.severity]?.color || "#fff",
-                  }}
-                />
-              </div>
-            </div>
+            ) : liveAI.keyword_triggered && (
+              <span className="admin-ai-keyword-flag">⚠️ keyword detected</span>
+            )}
 
             <div
               className="admin-ai-severity"
@@ -573,6 +579,9 @@ export default function VolunteerDashboard() {
               {liveAI.severity === "medium" && "🟡 "}
               {liveAI.severity === "low" && "🟢 "}
               {severityLabel(liveAI)}: {liveAI.severity?.toUpperCase()}
+              {Number.isFinite(liveAI.severity_score) && (
+                <span aria-label="Model severity score">{Math.round(liveAI.severity_score * 100)}/100</span>
+              )}
             </div>
           </div>
         </div>
@@ -637,22 +646,26 @@ export default function VolunteerDashboard() {
                         </div>
                       )}
                     </div>
-                    {sev && sev.emotion && (
+                    {(Number.isFinite(sev?.intensity) || sev?.keyword_triggered) && (
                       <div className="vd-alert-ai-strip">
-                        <span className="vd-ai-strip-emoji">{getEmotionIcon(sev.emotion)}</span>
-                        <span className="vd-ai-strip-text">{sev.emotion?.toUpperCase()}</span>
-                        <div className="vd-ai-strip-bar">
-                          <div
-                            className="vd-ai-strip-fill"
-                            style={{
-                              width: `${(sev.intensity * 100).toFixed(0)}%`,
-                              background: sevStyle?.color || "#fff",
-                            }}
-                          />
-                        </div>
-                        <span className="vd-ai-strip-pct">
-                          {(sev.intensity * 100).toFixed(0)}%
-                        </span>
+                        {Number.isFinite(sev.intensity) && (
+                          <>
+                            <span className="vd-ai-strip-emoji">{getEmotionIcon(sev.emotion)}</span>
+                            <span className="vd-ai-strip-text">{sev.emotion?.toUpperCase()}</span>
+                            <div className="vd-ai-strip-bar">
+                              <div
+                                className="vd-ai-strip-fill"
+                                style={{
+                                  width: `${(sev.intensity * 100).toFixed(0)}%`,
+                                  background: sevStyle?.color || "#fff",
+                                }}
+                              />
+                            </div>
+                            <span className="vd-ai-strip-pct">
+                              {(sev.intensity * 100).toFixed(0)}%
+                            </span>
+                          </>
+                        )}
                         {sev.keyword_triggered && <span className="vd-ai-strip-kw">⚠️</span>}
                       </div>
                     )}

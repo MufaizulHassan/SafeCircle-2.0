@@ -9,13 +9,19 @@ const target = process.argv[2];
 const relayKey = process.env.NLP_RELAY_SECRET;
 const modelKey = process.env.NLP_SECRET;
 const stagingHead = process.env.NLP_STAGING_HEAD_SHA256;
+const productionHead = process.env.NLP_SEVERITY_HEAD_SHA256;
+const headRevision = stagingHead || productionHead;
 const stagingTarget = target === "https://safecircle-staging-api-a.onrender.com" ||
   target === "https://safecircle-staging-api-b.onrender.com";
-if (stagingHead && (!stagingTarget || !/^[a-f0-9]{64}$/.test(stagingHead))) {
-  console.error("A staging MiniLM head requires an explicitly allowlisted staging target.");
+const productionTarget = target === "https://safecircle-backend-p5tj.onrender.com";
+if ((stagingHead && (!stagingTarget || productionHead)) ||
+    (productionHead && !productionTarget) ||
+    (headRevision && !/^[a-f0-9]{64}$/.test(headRevision))) {
+  console.error("Match the MiniLM revision to its approved staging or production target.");
   process.exit(1);
 }
-const localInference = stagingHead ? "http://127.0.0.1:8126/classify" : "http://127.0.0.1:8000/classify";
+const port = productionHead ? 8127 : stagingHead ? 8126 : 8000;
+const localInference = `http://127.0.0.1:${port}/classify`;
 if (!targets.has(target) || !/^[a-f0-9]{64}$/.test(relayKey || "") ||
     !/^[a-f0-9]{64}$/.test(modelKey || "") || relayKey === modelKey) {
   console.error("Set the fixed Render service and separate private relay and model keys.");
@@ -54,19 +60,20 @@ client.on("connect", () => {
   lastError = undefined;
   console.log("Authenticated Render inference relay connected.");
   client.timeout(5000).emitWithAck("nlp-probe").then((response) => {
-    if (stagingHead) {
+    if (headRevision) {
       const { prediction } = response || {};
-      if (prediction?.model === "minilm-context-v2" && prediction.model_revision === stagingHead &&
+      if (prediction?.model === "minilm-context-v2" && prediction.model_revision === headRevision &&
           typeof prediction.severity_score === "number" && response.safetyFloorEnabled &&
           response.acuteFloor === "critical" && response.historicalOnly === true &&
           response.obstructionFloor === "high") {
         console.log(JSON.stringify({
-          stagingProbe: "passed", target, model: prediction.model, head: stagingHead,
+          ...(stagingHead ? { stagingProbe: "passed" } : { inferenceProbe: "passed" }),
+          target, model: prediction.model, head: headRevision,
           severity: prediction.severity, acuteFloor: response.acuteFloor,
           historicalOnly: response.historicalOnly, obstructionFloor: response.obstructionFloor,
         }));
       } else {
-        console.error("Staging inference or safety probe did not match the expected configuration.");
+        console.error("Severity inference or safety probe did not match the expected configuration.");
       }
       return;
     }

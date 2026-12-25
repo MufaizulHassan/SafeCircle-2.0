@@ -1,4 +1,4 @@
-"""Loopback-only inference for the frozen SafeCircle staging MiniLM head."""
+"""Loopback-only inference for the frozen SafeCircle MiniLM severity head."""
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -9,21 +9,30 @@ import re
 import sys
 from threading import Lock
 
-PILOT = Path(os.environ["SAFECIRCLE_STAGING_PILOT"])
+staging_revision = os.getenv("NLP_STAGING_HEAD_SHA256")
+production_revision = os.getenv("NLP_SEVERITY_HEAD_SHA256")
+if bool(staging_revision) == bool(production_revision):
+    raise SystemExit("Set one MiniLM revision for the chosen environment.")
+artifact_directory = os.getenv("SAFECIRCLE_SEVERITY_ARTIFACT_DIR") or (
+    os.getenv("SAFECIRCLE_STAGING_PILOT") if staging_revision else None
+)
+if not artifact_directory:
+    raise SystemExit("Set the location of the verified severity artifacts.")
+PILOT = Path(artifact_directory)
 sys.path.insert(0, str(PILOT))
 from pilot_encoder import Encoder, F, LABELS, digest, normalize, torch
 from train_context import load_head
 
 SECRET = os.environ["NLP_SECRET"]
-REVISION = os.environ["NLP_STAGING_HEAD_SHA256"]
-PORT = 8126
+REVISION = staging_revision or production_revision
+PORT = 8127 if production_revision else 8126
 MODEL = "minilm-context-v2"
 if not re.fullmatch(r"[a-f0-9]{64}", SECRET) or not re.fullmatch(r"[a-f0-9]{64}", REVISION):
-    raise SystemExit("Set the staging inference key and head revision.")
+    raise SystemExit("Set the private inference key and model revision.")
 
 checkpoint = PILOT / "minilm-context-head.json"
 if digest(checkpoint) != REVISION:
-    raise SystemExit("The staging head checksum does not match its deployment revision.")
+    raise SystemExit("The severity head checksum does not match its deployment revision.")
 encoder = Encoder("minilm")
 head = load_head(checkpoint, encoder)
 weight = torch.tensor(head["weight"])
@@ -91,6 +100,6 @@ class InferenceHandler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     with ThreadingHTTPServer(("127.0.0.1", PORT), InferenceHandler) as server:
-        print("Staging MiniLM is ready on loopback.", flush=True)
+        print("MiniLM is ready on the environment's loopback port.", flush=True)
         server.serve_forever()
 

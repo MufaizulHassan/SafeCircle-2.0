@@ -468,13 +468,13 @@ test("SOS retries, late dispatch, mission recovery, transcript privacy and verif
   });
 
   const hello = await mongoose.connection.db.admin().command({ hello: 1 });
-  await t.test("separate backend nodes share SOS delivery, failover and assignment limits", {
+  await t.test("non-staging backend nodes share SOS delivery, severity and assignment limits", {
     skip: !hello.setName && "Requires a local MongoDB replica set.",
   }, async (test) => {
     realtime.stop();
     const previousStaging = process.env.SAFECIRCLE_STAGING;
     const previousSafety = process.env.SEVERITY_SAFETY_FLOOR;
-    process.env.SAFECIRCLE_STAGING = "true";
+    process.env.SAFECIRCLE_STAGING = "false";
     process.env.SEVERITY_SAFETY_FLOOR = "true";
     test.after(() => {
       if (previousStaging === undefined) delete process.env.SAFECIRCLE_STAGING;

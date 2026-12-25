@@ -45,7 +45,7 @@ function distanceKm(a, b) {
 
 function registerRealtime(io) {
   const classifyWithRelay = configureNlpRelay(io);
-  const safetyEnabled = process.env.SAFECIRCLE_STAGING === "true" && process.env.SEVERITY_SAFETY_FLOOR === "true";
+  const safetyEnabled = process.env.SEVERITY_SAFETY_FLOOR === "true";
   let stopping = false;
   let worker;
   let ticking = false;
@@ -649,7 +649,7 @@ function registerRealtime(io) {
           severity_score: result?.severity_score ?? null, confidence_profile: result?.confidence_profile,
           keyword_triggered: keywordHit, time: new Date().toISOString(),
           ...(safetyEnabled ? { severity_source: source } : {}),
-            ...(result?.model ? { severity_model: result.model, severity_model_revision: result.model_revision } : {}),
+          ...(result?.model ? { severity_model: result.model, severity_model_revision: result.model_revision } : {}),
         };
         io.to([incidentRoom(data.emergencyId), "admins"]).emit("sos-severity-update", { ...summary, text });
         const pending = current.responders.filter((item) => item.status === "PENDING");

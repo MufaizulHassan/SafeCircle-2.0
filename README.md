@@ -191,3 +191,17 @@ To test without sending messages, set the same private random `AUTH_STAGING_TEST
 Built with ❤️ as a **real-world safety system** project.
 
 > _“Technology should protect people when they need it the most.”_
+
+### Production severity release
+
+The safety policy runs when `SEVERITY_SAFETY_FLOOR=true`. It saves the highest severity for an open incident and falls back to context rules and keywords during model outages. The production backend accepts the existing emotion worker when a dedicated head is unconfigured.
+
+To activate the dedicated MiniLM severity model on the existing production backend:
+
+1. Record the current live Render deploy IDs and verify the frontend and backend are healthy. Keep the original model and its worker available for rollback.
+2. Use the verified MiniLM artifacts on the laptop. Set `SAFECIRCLE_SEVERITY_ARTIFACT_DIR` to the directory containing `minilm-context-head.json` and its Python loaders. Set `NLP_SEVERITY_HEAD_SHA256` to the verified file SHA-256 on both the laptop and the Render backend. The validated head SHA-256 is `3b65130e66f16127b3fb71a577007536e0c27cb0d6a6b04fe3c9b7e441f6a3b0`.
+3. Start `nlp-service/staging_minilm.py` with the laptop's existing model Python environment and a distinct production-only `NLP_SECRET`. The production profile binds to `127.0.0.1:8127`. Staging uses `8126`. Verify the authenticated `/health` response and confirm the reported model revision.
+4. On the production Render backend, enable `SEVERITY_SAFETY_FLOOR=true`, keep `NLP_MODE=relay`, and use the existing production `NLP_RELAY_SECRET`. Deploy the tested backend and frontend release. Run `node --use-system-ca server/scripts/laptop-inference-worker.js https://safecircle-backend-p5tj.onrender.com` from the laptop with the production relay key and model key supplied securely to that process. Use a Node version that supports `--use-system-ca`. The worker's authenticated synthetic probe reports `inferenceProbe: "passed"` with the pinned model revision when the relay and safety policy are available.
+5. Check the frontend and backend readiness, and confirm the model-backed severity score with the signed-off smoke test. Confirm the staging services still report their own model readiness.
+
+For rollback, restore the prior backend and frontend deploys and the prior severity settings, then reconnect the original production worker. On the new release, removing only the dedicated head setting restores compatibility with the original model while keeping the optional safety policy available.
