@@ -1,6 +1,7 @@
 const SEVERITY_LEVELS = ["low", "medium", "high", "critical"];
 
 const critical = [
+  /\b(?:trapped|pinned|buried|crushed)\b.{0,60}\b(?:isn'?t|aren'?t|not|no longer) responding\b/u,
   /\b(?:(?:has not|have not|hasn'?t|haven'?t) (?:(?:come|came) (?:back )?up from under (?:the )?water|resurfaced after going under)|(?:one side of .{0,20}face|face.{0,20}(?:drooped|drooping)).{0,40}(?:one side|suddenly|slurred)|(?:wall|roof) has fallen on (?:my|a|the|someone))\b/u,
   /(?:साँस|सांस)\s*(?:भी\s*)?(?:नहीं|नही)\s*(?:आ|ले)|गले\s+में.{0,28}(?:फँस|फंस|अटक)|(?:होस|होश)\s*खो|कई गोलियाँ खा ली|गाड़ी के नीचे दब|अभी.{0,10}गर्दन दब|चेहरे का एक हिस्सा लटक|पानी में.{0,35}सतह पर नहीं दिख/u,
   /\b(?:pool ke neeche.{0,35}movement nahi|face ek side gir gaya|driver steering mein phansa|bahut saari medicines le li)\b/u,
@@ -25,7 +26,7 @@ const high = [
 
 const simulation = /\b(?:(?:this (?:is|was)|it (?:is|was)) (?:just )?(?:a )?(?:drill|roleplay|training exercise|hypothetical|quiz)|(?:fire|emergency|evacuation) drill|first[- ]aid (?:class|quiz|training)|(?:in|from|for) (?:the|a|my) (?:movie|film|story|script|game)|(?:practice|rehearsing|pretend)(?:d|ing)? (?:saying|scenario|what to say|that))\b|(?:अभ्यास|कक्षा का उदाहरण|सिर्फ़? (?:एक )?फ़?िल्म)|\b(?:drill thi|training ka example|bas film thi|story ka plot|class mein .{0,28}practice)\b/u;
 const actual = /\b(?:this is real|(?:this is )?not a drill|real emergency|actual injury|actually (?:happening|collapsed|is not breathing))\b|(?:यह सच है|असली आपात स्थिति)|\b(?:real mein|sach mein ho raha)\b/u;
-const current = /\b(?:now|currently|still|just (?:collapsed|happened)|ab|abhi)\b|(?<![\p{L}\p{M}])(?:अब|अभी|इस वक्त)(?![\p{L}\p{M}])/u;
+const current = /\b(?:now|currently|still|just (?:collapsed|happened|fell|crashed|grabbed|started)|ab|abhi)\b|(?<![\p{L}\p{M}])(?:अब|अभी|इस वक्त)(?![\p{L}\p{M}])/u;
 const resolved = /^(?:now\s+)?(?:(?:i am|i'm|we are|we're|he is|she is|they are)\s+(?:(?:now|back home and|home and)\s+)?safe\b|(?:सब ठीक हैं|हम सुरक्षित हैं|मैं सुरक्षित हूँ)|(?:main|hum)\s+(?:ab\s+)?safe\s+(?:hoon|hain)\b)/u;
 const historical = /\b(?:yesterday|last (?:night|week|month|year)|earlier|years? ago|used to|when i was a child|past incident)\b|(?<![\p{L}\p{M}])(?:कल|पहले|पिछले सप्ताह|बीती रात)(?![\p{L}\p{M}])|\b(?:kal|pehle|pichli raat)\b/u;
 const hypothetical = /^(?:what if|suppose|imagine|if (?:i|he|she|they|someone|anyone|a person|you) (?!can hear me\b|are there\b|can help\b))|^(?:अगर|यदि|\bagar\b)/u;
