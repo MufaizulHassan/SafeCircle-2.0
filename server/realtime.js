@@ -11,6 +11,7 @@ const OPEN = ["SEARCHING", "ACTIVE"];
 const SEARCH_INTERVAL = 30_000;
 const LOCATION_HANDOFF_INTERVAL = 20_000;
 const DELIVERY_INTERVAL = 10_000;
+const MAX_CONCURRENT_DISPATCHES = 6;
 const MISSION_LEASE = PRESENCE_MS + SEARCH_INTERVAL;
 const MAX_RADIUS = 25;
 const MAX_RESPONDERS = 5;
@@ -50,6 +51,9 @@ function registerRealtime(io) {
   let worker;
   let ticking = false;
   const disconnecting = new Set();
+  const immediateDispatches = new Set();
+  const scheduledDispatches = new Set();
+  const activeDispatches = new Set();
 
   async function listPresence(filter) {
     return (await readPresence(filter)).filter(({ socketId }) => !disconnecting.has(socketId));
@@ -171,25 +175,62 @@ function registerRealtime(io) {
     if (current) await broadcastDispatch(current);
   }
 
+  async function dispatchIncident(id) {
+    const now = new Date();
+    const expand = {
+      $and: [
+        { $isNumber: "$currentRadius" },
+        { $lt: ["$currentRadius", MAX_RADIUS] },
+        { $eq: [{ $type: "$nextSearchAt" }, "date"] },
+        { $lte: ["$nextSearchAt", now] },
+      ],
+    };
+    // A single atomic claim prevents both backends from dispatching the same search window.
+    const incident = await Emergency.findOneAndUpdate(
+      { _id: id, status: "SEARCHING", nextDispatchAt: { $lte: now } },
+      [{ $set: {
+        nextDispatchAt: new Date(+now + DELIVERY_INTERVAL),
+        currentRadius: { $cond: [expand, { $add: ["$currentRadius", 5] }, "$currentRadius"] },
+        searchRound: { $cond: [expand, { $add: [{ $ifNull: ["$searchRound", 0] }, 1] }, "$searchRound"] },
+        nextSearchAt: { $cond: [expand, new Date(+now + SEARCH_INTERVAL), "$nextSearchAt"] },
+        updatedAt: { $cond: [expand, now, "$updatedAt"] },
+      } }],
+      { returnDocument: "after", timestamps: false, updatePipeline: true },
+    );
+    if (incident) await search(incident);
+  }
+
+  function drainDispatchQueue() {
+    while (!stopping && activeDispatches.size < MAX_CONCURRENT_DISPATCHES) {
+      const queue = immediateDispatches.size ? immediateDispatches : scheduledDispatches;
+      const id = queue.values().next().value;
+      if (!id) return;
+      queue.delete(id);
+      activeDispatches.add(id);
+      dispatchIncident(id).catch(report).finally(() => {
+        activeDispatches.delete(id);
+        drainDispatchQueue();
+      });
+    }
+  }
+
+  function queueDispatch(id, immediate = false) {
+    if (stopping || activeDispatches.has(id)) return;
+    if (immediate) {
+      scheduledDispatches.delete(id);
+      immediateDispatches.add(id);
+    } else if (!immediateDispatches.has(id)) {
+      scheduledDispatches.add(id);
+    }
+    drainDispatchQueue();
+  }
+
   async function dispatchDue() {
     const now = new Date();
     const due = await Emergency.find({
       status: "SEARCHING", nextDispatchAt: { $lte: now },
-    }).select("_id").sort({ nextDispatchAt: 1 }).limit(100);
-    for (const { _id } of due) {
-      const dispatch = await Emergency.findOneAndUpdate(
-        { _id, status: "SEARCHING", nextDispatchAt: { $lte: now } },
-        { $set: { nextDispatchAt: new Date(+now + DELIVERY_INTERVAL) } },
-        { returnDocument: "after", timestamps: false },
-      );
-      if (!dispatch) continue;
-      const expanded = await Emergency.findOneAndUpdate(
-        { _id, status: "SEARCHING", currentRadius: { $lt: MAX_RADIUS }, nextSearchAt: { $lte: now } },
-        { $inc: { currentRadius: 5, searchRound: 1 }, $set: { nextSearchAt: new Date(+now + SEARCH_INTERVAL) } },
-        { returnDocument: "after" },
-      );
-      await search(expanded || dispatch);
-    }
+    }).select("_id").sort({ nextDispatchAt: 1 }).limit(100).lean();
+    for (const { _id } of due) queueDispatch(String(_id));
     const expired = await Emergency.find({
       status: { $in: OPEN }, responders: { $elemMatch: { status: "ACCEPTED", leaseUntil: { $lte: now } } },
     }).select("responders").limit(100);
@@ -498,7 +539,7 @@ function registerRealtime(io) {
       } else {
         socket.emit("existing-emergency-restored", state);
       }
-      tick().catch(report);
+      queueDispatch(incident.id, true);
       return { success: true, incident: state };
     });
 
@@ -715,6 +756,8 @@ function registerRealtime(io) {
     stop() {
       stopping = true;
       clearInterval(worker);
+      immediateDispatches.clear();
+      scheduledDispatches.clear();
     },
   };
 }

@@ -299,6 +299,55 @@ test("SOS retries, late dispatch, mission recovery, transcript privacy and verif
     assert.ok(restoredSearch.nextSearchAt > new Date());
   });
 
+  await t.test("a slow volunteer lookup does not delay another new SOS", async (test) => {
+    const slowArea = { lat: -72, lon: 120 };
+    const fastArea = { lat: -68, lon: 120 };
+    const [slowOwner, fastOwner, slowVolunteer, fastVolunteer] = await Promise.all([
+      account("slow-dispatch-owner", "user"),
+      account("fast-dispatch-owner", "user"),
+      account("slow-dispatch-volunteer", "volunteer"),
+      account("fast-dispatch-volunteer", "volunteer"),
+    ]);
+    const [fromSlow, fromFast, deliverSlow, deliverFast] = await Promise.all([
+      socketFor(slowOwner), socketFor(fastOwner), socketFor(slowVolunteer), socketFor(fastVolunteer),
+    ]);
+    await request(deliverSlow, "volunteer-online", slowArea);
+    await request(deliverFast, "volunteer-online", fastArea);
+
+    const collectionPrototype = Object.getPrototypeOf(mongoose.connection.db.collection("volunteer_presence"));
+    const find = collectionPrototype.find;
+    let markBlocked;
+    let releaseLookup;
+    const blocked = new Promise((resolve) => { markBlocked = resolve; });
+    const gate = new Promise((resolve) => { releaseLookup = resolve; });
+    test.mock.method(collectionPrototype, "find", function (filter, ...args) {
+      const cursor = find.call(this, filter, ...args);
+      if (this.collectionName === "volunteer_presence" && filter?.lat?.$gte === slowArea.lat - 5 / 110) {
+        const toArray = cursor.toArray.bind(cursor);
+        cursor.toArray = async () => {
+          markBlocked();
+          await gate;
+          return toArray();
+        };
+      }
+      return cursor;
+    });
+
+    const slowOffer = waitFor(deliverSlow, "incoming-alert");
+    slowOffer.catch(() => {});
+    let slowId;
+    try {
+      slowId = (await request(fromSlow, "sos-alert", slowArea)).incident.emergencyId;
+      await Promise.race([blocked, delay(2000).then(() => { throw new Error("Expected the first lookup to pause."); })]);
+      const fastOffer = waitFor(deliverFast, "incoming-alert");
+      const fast = await request(fromFast, "sos-alert", fastArea);
+      assert.equal((await fastOffer).emergencyId, fast.incident.emergencyId);
+    } finally {
+      releaseLookup();
+    }
+    assert.equal((await slowOffer).emergencyId, slowId);
+  });
+
   await t.test("a reopened responder slot reoffers previously delivered alerts", async () => {
     const owner = await account("waiting-owner", "user");
     const waiting = await account("waiting-volunteer", "volunteer");
